@@ -1,0 +1,11 @@
+{
+  "name": "modular-core-backend",
+  "version": "1.0.0",
+  "description": "Arquitectura base multi-tenant y modular para proyectos (Auth, RBAC, Tenancy, Auditoría Inmutable, Storage y Backups)",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js"
+  }
+}

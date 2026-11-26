@@ -1,0 +1,72 @@
+/* ─── RECADITO — CAPA DE TOKENS DE TEMA (PRESERVACIÓN DE IDENTIDAD VISUAL) ─── */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap');
+
+:root {
+  /* Paleta original comercial vibrante de Recadito */
+  --primary: #FF6B35;
+  --primary-dark: #E55A2B;
+  --primary-light: #FF9A76;
+
+  --secondary: #2EC4B6;
+  --secondary-dark: #249C91;
+  --secondary-light: #6EDFD6;
+
+  --accent: #FFBE0B;
+  --accent-dark: #E5A800;
+
+  --bg-color: #FFF8F0;
+  --surface: #FFFFFF;
+  --surface-hover: #F8F9FA;
+  --surface-raised: #FFFCF9;
+
+  --text-primary: #2D3436;
+  --text-secondary: #636E72;
+  --text-inverse: #FFFFFF;
+  --text-muted: #B2BEC3;
+
+  --success: #00B894;
+  --success-bg: #E6F8F4;
+  --error: #FF6B6B;
+  --error-bg: #FFE5E5;
+  --warning: #FDCB6E;
+  --warning-bg: #FFF5E6;
+
+  /* Mapeo de Tokens del Core Blueprint hacia la Identidad Visual de Recadito */
+  --color-bg: var(--bg-color);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-raised);
+  --color-border: #F0E2D4;
+  --color-text: var(--text-primary);
+  --color-text-muted: var(--text-secondary);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-dark);
+  --color-success: var(--success);
+  --color-warning: var(--accent-dark);
+  --color-error: var(--error);
+
+  /* Tipografía y Dimensiones Táctiles */
+  --font-heading: 'Outfit', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --touch-target-min: 48px;
+  --radius-sm: 8px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+
+  /* Skill: transiciones-suaves-ui (60fps) */
+  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-ui: 500ms;
+  --duration-chart: 520ms;
+}
+
+[data-theme="dark"] {
+  --bg-color: #1A1A2E;
+  --surface: #16213E;
+  --surface-hover: #0F3460;
+  --surface-raised: #1E2A4A;
+  --text-primary: #F8F9FA;
+  --text-secondary: #B2BEC3;
+  --color-border: #2A3A5E;
+}

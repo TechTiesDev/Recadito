@@ -1,0 +1,236 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────
+// USUARIOS
+// ─────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  phone     String?
+  address   String?
+  lat       Float?
+  lng       Float?
+  role      Role     @default(CLIENT)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  orders            Order[]
+  rewardScores      RewardScore[]
+  stockMovements    StockMovement[]
+  notificationLogs  NotificationLog[]
+}
+
+enum Role {
+  CLIENT
+  SELLER
+  ADMIN
+  DELIVERY
+}
+
+// ─────────────────────────────────────────────
+// PRODUCTOS
+// ─────────────────────────────────────────────
+
+model Product {
+  id        String   @id @default(cuid())
+  name      String
+  price     Float
+  imageUrl  String?
+  category  String?
+  active    Boolean  @default(true)
+  sellerId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  orderItems  OrderItem[]
+  stockConfig StockConfig?
+}
+
+// ─────────────────────────────────────────────
+// STOCK
+// ─────────────────────────────────────────────
+
+model StockConfig {
+  id            String    @id @default(cuid())
+  productId     String    @unique
+  currentStock  Int       @default(0)
+  minStock      Int       @default(0)
+  alertSent     Boolean   @default(false)
+  lastMovement  DateTime?
+
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+}
+
+model StockMovement {
+  id            String            @id @default(cuid())
+  stockConfigId String
+  productId     String
+  type          StockMovementType
+  quantity      Int
+  reason        String?
+  userId        String?
+  createdAt     DateTime          @default(now())
+
+  stockConfig StockConfig @relation(fields: [stockConfigId], references: [id], onDelete: Cascade)
+  user        User?       @relation(fields: [userId], references: [id])
+}
+
+enum StockMovementType {
+  IN
+  OUT
+  ADJUSTMENT
+}
+
+// ─────────────────────────────────────────────
+// PEDIDOS
+// ─────────────────────────────────────────────
+
+model Order {
+  id        String      @id @default(cuid())
+  clientId  String
+  sellerId  String
+  status    OrderStatus @default(PENDING)
+  total     Float
+  lat       Float?
+  lng       Float?
+  address   String?
+  notes     String?
+  createdAt DateTime    @default(now())
+
+  client     User        @relation(fields: [clientId], references: [id])
+  orderItems OrderItem[]
+  payment    Payment?
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  DELIVERING
+  DELIVERED
+  CANCELLED
+}
+
+model OrderItem {
+  id        String @id @default(cuid())
+  orderId   String
+  productId String
+  quantity  Int
+  unitPrice Float
+  subtotal  Float
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// PAGOS
+// ─────────────────────────────────────────────
+
+model Payment {
+  id          String        @id @default(cuid())
+  orderId     String        @unique
+  mpPaymentId String?
+  status      PaymentStatus @default(PENDING)
+  amount      Float
+  mpStatus    String?
+  receiptUrl  String?
+  createdAt   DateTime      @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REFUNDED
+}
+
+// ─────────────────────────────────────────────
+// NOTIFICACIONES
+// ─────────────────────────────────────────────
+
+model NotificationLog {
+  id          String             @id @default(cuid())
+  clientId    String?
+  channel     NotificationChannel
+  type        NotificationType
+  destination String
+  message     String
+  status      NotificationStatus @default(PENDING)
+  createdAt   DateTime           @default(now())
+
+  client User? @relation(fields: [clientId], references: [id])
+}
+
+enum NotificationChannel {
+  WHATSAPP
+  EMAIL
+}
+
+enum NotificationType {
+  ORDER_CONFIRMED
+  ORDER_READY
+  REWARD_WON
+  STOCK_ALERT
+}
+
+enum NotificationStatus {
+  SENT
+  ERROR
+  PENDING
+}
+
+// ─────────────────────────────────────────────
+// RECOMPENSAS
+// ─────────────────────────────────────────────
+
+model RewardScore {
+  id           String @id @default(cuid())
+  userId       String
+  weeklyPoints Int    @default(0)
+  weekNumber   Int
+  year         Int
+
+  user  User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tasks TaskCompletion[]
+
+  @@unique([userId, weekNumber, year])
+}
+
+model TaskCompletion {
+  id                 String     @id @default(cuid())
+  rewardScoreId      String
+  taskType           String
+  pointsEarned       Int
+  status             TaskStatus @default(PENDING)
+  evidenceUrl        String?
+  completedAt        DateTime   @default(now())
+
+  rewardScore RewardScore @relation(fields: [rewardScoreId], references: [id], onDelete: Cascade)
+}
+
+enum TaskStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model RewardConfig {
+  id            String  @id @default(cuid())
+  sellerId      String  @unique
+  topWinners    Int     @default(3)
+  taskList      Json    @default("[]")
+  prizeProducts Json    @default("[]")
+  active        Boolean @default(false)
+}

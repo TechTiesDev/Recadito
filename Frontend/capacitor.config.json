@@ -1,0 +1,9 @@
+{
+  "appId": "com.recadito.modular.app",
+  "appName": "Recadito",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}

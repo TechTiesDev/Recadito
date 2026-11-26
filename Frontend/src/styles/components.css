@@ -1,0 +1,143 @@
+/* Skill: transiciones-suaves-ui */
+@keyframes uiFadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.view-section.active,
+.wizard-step.active,
+.soporte-pane {
+  animation: uiFadeSlideUp var(--duration-ui) var(--ease-out-quart) both;
+}
+
+/* Sidebar Deslizante a 60fps sin display:none brusco */
+.sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 280px;
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  z-index: 50;
+  transform: translateX(-104%);
+  transition: transform var(--duration-ui) var(--ease-out-quart);
+}
+
+.sidebar.open {
+  transform: translateX(0);
+}
+
+@media (min-width: 1024px) {
+  .sidebar {
+    transform: translateX(0);
+  }
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.65);
+  z-index: 40;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--duration-ui) var(--ease-out-quart),
+    visibility var(--duration-ui) var(--ease-out-quart);
+}
+
+.sidebar-backdrop.open {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Botones Táctiles y Tarjetas Interactivas */
+.touch-btn,
+.nav-tab,
+.card-interactive {
+  min-height: var(--touch-target-min);
+  padding: 0.65rem 1.1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-elevated);
+  color: var(--color-text);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  transition:
+    transform var(--duration-ui) var(--ease-out-quart),
+    box-shadow var(--duration-ui) var(--ease-out-quart),
+    border-color var(--duration-ui) var(--ease-out-quart),
+    background-color var(--duration-ui) var(--ease-out-quart),
+    filter var(--duration-ui) var(--ease-out-quart);
+}
+
+.touch-btn:hover,
+.nav-tab:hover,
+.card-interactive:hover {
+  transform: translateY(-1px);
+  border-color: var(--color-primary-hover);
+}
+
+.touch-btn:active,
+.nav-tab:active {
+  transform: translateY(2px);
+}
+
+.touch-btn.primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.touch-btn.danger {
+  background: var(--color-error);
+  border-color: var(--color-error);
+}
+
+.nav-tab.selected {
+  background: var(--color-primary);
+  border-color: var(--color-primary-hover);
+  transition-timing-function: var(--ease-spring);
+}
+
+/* Inputs con Halo de Foco Suave */
+.input-field {
+  width: 100%;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  transition:
+    border-color var(--duration-ui) var(--ease-out-quart),
+    box-shadow var(--duration-ui) var(--ease-out-quart);
+}
+
+.input-field:focus {
+  outline: none;
+  border-color: var(--color-primary-hover);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.28);
+}
+
+.card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+}
+
+.progress-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width var(--duration-chart) var(--ease-out-quart);
+}

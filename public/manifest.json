@@ -1,0 +1,39 @@
+{
+  "name": "Recadito",
+  "short_name": "Recadito",
+  "description": "App de pedidos para negocios y emprendimientos",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF8F0",
+  "theme_color": "#FF6B35",
+  "orientation": "portrait-primary",
+  "lang": "es-AR",
+  "categories": ["business", "shopping"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [],
+  "shortcuts": [
+    {
+      "name": "Mis Pedidos",
+      "url": "/orders",
+      "description": "Ver estado de mis pedidos"
+    },
+    {
+      "name": "Catálogo",
+      "url": "/catalog",
+      "description": "Ver productos disponibles"
+    }
+  ]
+}

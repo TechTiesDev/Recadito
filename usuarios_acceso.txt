@@ -1,0 +1,28 @@
+===================================================================
+                RECADITO APP - CREDENCIALES DE ACCESO
+===================================================================
+
+[1] CUENTA ADMINISTRADOR / VENDEDOR (Panel de Control / Dashboard)
+-------------------------------------------------------------------
+- Rol: ADMIN / VENDEDOR
+- Email: admin@recadito.com
+- Contraseña: Admin123
+- Acceso: Al ingresar con estos datos, serás redirigido al 
+  Panel de Vendedor (Dashboard, Pedidos, Productos, Inventario, etc.)
+
+
+[2] CUENTAS DE CLIENTES (Catálogo / Compras / Pedidos)
+-------------------------------------------------------------------
+- Rol: CLIENTE
+- Registro libre: Puedes registrar cualquier cuenta de cliente desde 
+  la pestaña "Registrarse" en http://localhost:3000/ 
+  
+- Ejemplo sugerido para pruebas de cliente:
+  - Nombre: Cliente Ejemplo
+  - Email: cliente@recadito.com
+  - Contraseña: Cliente123
+
+-------------------------------------------------------------------
+Nota: La base de datos valida automáticamente las credenciales con Supabase Auth.
+Si ingresas como admin@recadito.com, el sistema te elevará automáticamente a rol ADMIN.
+===================================================================

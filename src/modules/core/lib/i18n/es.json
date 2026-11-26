@@ -1,0 +1,11 @@
+{
+  "common": {
+    "loading": "Cargando...",
+    "save": "Guardar",
+    "cancel": "Cancelar"
+  },
+  "nav": {
+    "catalog": "Catálogo",
+    "rewards": "Recompensas"
+  }
+}
