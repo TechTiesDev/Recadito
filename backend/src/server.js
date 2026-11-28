@@ -1,0 +1,88 @@
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { config } = require('./core/config');
+const { logger } = require('./core/logger');
+const { createModularApp } = require('./app');
+
+const { productsStockModule } = require('./modules/products-stock/products-stock.module');
+const { ordersDeliveryModule } = require('./modules/orders-delivery/orders-delivery.module');
+const { paymentsModule } = require('./modules/payments/payments.module');
+const { rewardsModule } = require('./modules/rewards/rewards.module');
+const { operationsModule } = require('./modules/operations/operations.module');
+
+const RECADITO_MODULES = [
+  productsStockModule,
+  ordersDeliveryModule,
+  paymentsModule,
+  rewardsModule,
+  operationsModule,
+];
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+};
+
+const FRONTEND_DIST = path.join(__dirname, '..', '..', 'frontend', 'dist');
+
+function tryServeFrontend(req, res) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  const urlPath = new URL(req.url || '/', 'http://localhost').pathname;
+  if (urlPath.startsWith('/api/')) return false;
+  if (!fs.existsSync(FRONTEND_DIST)) return false;
+
+  const safeRel = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
+  let candidate = path.join(FRONTEND_DIST, safeRel);
+
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    const ext = path.extname(candidate).toLowerCase();
+    res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+    res.end(fs.readFileSync(candidate));
+    return true;
+  }
+
+  const indexHtml = path.join(FRONTEND_DIST, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(fs.readFileSync(indexHtml));
+    return true;
+  }
+
+  return false;
+}
+
+function createRecaditoApp({ db } = {}) {
+  return createModularApp({
+    db,
+    extraModules: RECADITO_MODULES,
+  });
+}
+
+function startServer(port = config.port) {
+  const app = createRecaditoApp();
+  const server = http.createServer((req, res) => {
+    if (tryServeFrontend(req, res)) return;
+    app.handleRequest(req, res);
+  });
+
+  server.listen(port, () => {
+    logger.info(`Servidor Modular Recadito escuchando en http://localhost:${port}`, {
+      modules: Array.from(app.registry.modules.keys()),
+    });
+  });
+
+  return { server, app };
+}
+
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { startServer, createRecaditoApp, RECADITO_MODULES };
