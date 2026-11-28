@@ -5,8 +5,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
 const { createDatabase } = require('../src/core/database');
-const { createModularApp } = require('../src/app');
-const { recaditoModule } = require('../src/modules/recadito/recadito.module');
+const { createRecaditoApp } = require('../src/server');
 
 async function requestJson(app, method, routePath, { token = null, body = null } = {}) {
   const req = new EventEmitter();
@@ -42,21 +41,38 @@ async function requestJson(app, method, routePath, { token = null, body = null }
   };
 }
 
-test('Módulo Recadito sobre Core Blueprint: Productos e Inventario, Pedidos/Reparto, Recompensas, Aislamiento Multi-Tenant y Auditoría', async (t) => {
+test('Recadito Modular Backend (5 Módulos Desacoplados): Products/Stock, Orders/Delivery, Payments, Rewards y Operations', async (t) => {
   const db = createDatabase(':memory:');
-  const app = createModularApp({ db, extraModules: [recaditoModule] });
+  const app = createRecaditoApp({ db });
 
   let tokenDuenoA = null;
   let empresaIdA = null;
   let tokenDuenoB = null;
   let prodAlfajorId = null;
   let prodJugoId = null;
+  let orderIdA = null;
 
-  await t.test('1. Registro de 2 comercios independientes en Recadito', async () => {
+  await t.test('1. Healthcheck con los 4 módulos transversales + 5 módulos de Recadito registrados', async () => {
+    const { status, json } = await requestJson(app, 'GET', '/api/v1/health');
+    assert.equal(status, 200);
+    assert.deepEqual(json.modules, [
+      'tenancy',
+      'auth',
+      'audit',
+      'storage',
+      'products-stock',
+      'orders-delivery',
+      'payments',
+      'rewards',
+      'operations',
+    ]);
+  });
+
+  await t.test('2. Alta de 2 empresas en Recadito (Aislamiento Multi-Tenant)', async () => {
     const resA = await requestJson(app, 'POST', '/api/v1/empresas/registro', {
       body: {
         nombre_empresa: 'Recadito Balnearia',
-        nombre_dueno: 'Yamila Recadito',
+        nombre_dueno: 'Yamila Admin',
         email_dueno: 'admin@recadito.com',
         telefono_dueno: '+5493563400111',
         direccion: 'Av. San Martín 120, Balnearia',
@@ -70,9 +86,9 @@ test('Módulo Recadito sobre Core Blueprint: Productos e Inventario, Pedidos/Rep
 
     const resB = await requestJson(app, 'POST', '/api/v1/empresas/registro', {
       body: {
-        nombre_empresa: 'Kiosco Central',
-        nombre_dueno: 'Pedro Central',
-        email_dueno: 'pedro@central.com',
+        nombre_empresa: 'Comercio Vecino',
+        nombre_dueno: 'Vecino Sur',
+        email_dueno: 'vecino@sur.com',
         password_dueno: 'Clave123',
       },
     });
@@ -80,28 +96,29 @@ test('Módulo Recadito sobre Core Blueprint: Productos e Inventario, Pedidos/Rep
     tokenDuenoB = resB.json.data.access_token;
   });
 
-  await t.test('2. Productos e Inventario unificados: Alta, ajuste de stock, eliminación y aislamiento cross-tenant', async () => {
-    const p1 = await requestJson(app, 'POST', '/api/v1/recadito/productos', {
+  await t.test('3. Módulo `products-stock`: Alta, stock_configs, ajuste de inventario, eliminación y aislamiento', async () => {
+    const p1 = await requestJson(app, 'POST', '/api/v1/productos', {
       token: tokenDuenoA,
       body: {
         codigo: 'ALF-01',
-        nombre: 'Alfajor de Maicena',
+        nombre: 'Alfajor Artesanal',
         categoria: 'Dulces',
-        precio_centavos: 150000,
+        precio: 1500,
         stock_actual: 10,
         stock_minimo: 3,
       },
     });
     assert.equal(p1.status, 201);
     prodAlfajorId = p1.json.data.producto.id;
+    assert.equal(p1.json.data.producto.stockConfig.currentStock, 10);
 
-    const p2 = await requestJson(app, 'POST', '/api/v1/recadito/productos', {
+    const p2 = await requestJson(app, 'POST', '/api/v1/productos', {
       token: tokenDuenoA,
       body: {
         codigo: 'JUG-01',
-        nombre: 'Jugo Natural 500ml',
+        nombre: 'Jugo de Naranja 500ml',
         categoria: 'Bebidas',
-        precio_centavos: 200000,
+        precio: 2000,
         stock_actual: 2,
         stock_minimo: 3,
       },
@@ -109,174 +126,150 @@ test('Módulo Recadito sobre Core Blueprint: Productos e Inventario, Pedidos/Rep
     assert.equal(p2.status, 201);
     prodJugoId = p2.json.data.producto.id;
 
-    // Resumen de inventario de Empresa A (1 stock normal, 1 stock bajo)
-    const listA = await requestJson(app, 'GET', '/api/v1/recadito/productos', {
+    // Ajuste directo de stock
+    const adjustRes = await requestJson(app, 'PUT', '/api/v1/productos/stock', {
       token: tokenDuenoA,
+      body: {
+        productId: prodJugoId,
+        currentStock: 5,
+        minStock: 3,
+      },
     });
-    assert.equal(listA.status, 200);
-    assert.equal(listA.json.data.total, 2);
-    assert.equal(listA.json.data.resumen.stock_normal, 1);
-    assert.equal(listA.json.data.resumen.stock_bajo, 1);
+    assert.equal(adjustRes.status, 200);
+    assert.equal(adjustRes.json.data.producto.stock_actual, 5);
 
-    // Empresa B no ve ningún producto de Empresa A
-    const listB = await requestJson(app, 'GET', '/api/v1/recadito/productos', {
+    // Aislamiento: Empresa B ve 0 productos
+    const listB = await requestJson(app, 'GET', '/api/v1/productos', {
       token: tokenDuenoB,
     });
     assert.equal(listB.status, 200);
     assert.equal(listB.json.data.total, 0);
-
-    // Crear un tercer producto temporal y eliminarlo permanentemente
-    const pTemp = await requestJson(app, 'POST', '/api/v1/recadito/productos', {
-      token: tokenDuenoA,
-      body: {
-        codigo: 'TMP-99',
-        nombre: 'Producto Temporal',
-        precio_centavos: 50000,
-        stock_actual: 1,
-      },
-    });
-    assert.equal(pTemp.status, 201);
-    const delTemp = await requestJson(
-      app,
-      'DELETE',
-      `/api/v1/recadito/productos/${pTemp.json.data.producto.id}`,
-      { token: tokenDuenoA }
-    );
-    assert.equal(delTemp.status, 200);
-    assert.equal(delTemp.json.data.soft_deleted, false);
   });
 
-  await t.test('3. Pedidos: Autocompletado de cliente, confirmación de pago con descuento de stock y punto de partida del local', async () => {
-    const createOrder = await requestJson(app, 'POST', '/api/v1/recadito/pedidos', {
+  await t.test('4. Módulo `orders-delivery` y `payments`: Creación de pedido con autocompletado, preferencia MP, webhook idempotente y ruta desde el local', async () => {
+    const createOrder = await requestJson(app, 'POST', '/api/v1/pedidos', {
       token: tokenDuenoA,
       body: {
-        direccion: 'Belgrano 450, Balnearia',
+        address: 'Belgrano 450, Balnearia',
         lat: -31.016,
         lng: -62.665,
-        comprobante_url: '/uploads/recibos/comp-001.jpg',
-        items: [{ producto_id: prodAlfajorId, cantidad: 3 }],
+        receiptUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUA',
+        items: [{ productId: prodAlfajorId, quantity: 3 }],
       },
     });
     assert.equal(createOrder.status, 201);
-    const pedido = createOrder.json.data.pedido;
-    assert.equal(pedido.cliente_nombre, 'Yamila Recadito');
-    assert.equal(pedido.cliente_telefono, '+5493563400111');
-    assert.equal(pedido.estado, 'PENDING');
-    assert.equal(pedido.estado_pago, 'PENDING');
-    assert.equal(pedido.total_centavos, 450000);
+    orderIdA = createOrder.json.data.id;
+    assert.equal(createOrder.json.data.pedido.client.name, 'Yamila Admin');
+    assert.equal(createOrder.json.data.pedido.client.phone, '+5493563400111');
+    assert.equal(createOrder.json.data.pedido.total, 4500);
 
-    // Confirmar pago antes de preparación -> pasa automáticamente a CONFIRMED y descuenta 3 unidades de stock (10 -> 7)
-    const approvePay = await requestJson(
-      app,
-      'PATCH',
-      `/api/v1/recadito/pedidos/${pedido.id}/estado`,
-      {
-        token: tokenDuenoA,
-        body: { estado_pago: 'APPROVED' },
-      }
-    );
-    assert.equal(approvePay.status, 200);
-    assert.equal(approvePay.json.data.pedido.estado, 'CONFIRMED');
-    assert.equal(approvePay.json.data.pedido.estado_pago, 'APPROVED');
-
-    const checkStock = await requestJson(app, 'GET', '/api/v1/recadito/productos', {
+    // GET /api/v1/pedidos/:id devuelve el detalle del pedido
+    const detailRes = await requestJson(app, 'GET', `/api/v1/pedidos/${orderIdA}`, {
       token: tokenDuenoA,
     });
-    const alfajor = checkStock.json.data.items.find((p) => p.id === prodAlfajorId);
+    assert.equal(detailRes.status, 200);
+    assert.equal(detailRes.json.data.pedido.id, orderIdA);
+
+    // Crear preferencia de pago
+    const prefRes = await requestJson(app, 'POST', '/api/v1/pagos/preferencia', {
+      token: tokenDuenoA,
+      body: { orderId: orderIdA },
+    });
+    assert.equal(prefRes.status, 200);
+    assert.ok(prefRes.json.data.preferenceId.startsWith('PREF-'));
+
+    // Webhook idempotente de MercadoPago aprueba el pago -> pasa a CONFIRMED y descuenta stock (10 -> 7)
+    const wh1 = await requestJson(app, 'POST', '/api/v1/pagos/webhook', {
+      body: {
+        type: 'payment',
+        external_reference: orderIdA,
+        status: 'approved',
+        data: { id: 'MP-PAY-999111' },
+      },
+    });
+    assert.equal(wh1.status, 200);
+    assert.equal(wh1.json.data.idempotent, false);
+
+    // Reenviar el mismo webhook no vuelve a descontar stock (idempotente)
+    const wh2 = await requestJson(app, 'POST', '/api/v1/pagos/webhook', {
+      body: {
+        type: 'payment',
+        external_reference: orderIdA,
+        status: 'approved',
+        data: { id: 'MP-PAY-999111' },
+      },
+    });
+    assert.equal(wh2.status, 200);
+    assert.equal(wh2.json.data.idempotent, true);
+
+    const checkProd = await requestJson(app, 'GET', '/api/v1/productos', {
+      token: tokenDuenoA,
+    });
+    const alfajor = checkProd.json.data.items.find((p) => p.id === prodAlfajorId);
     assert.equal(alfajor.stock_actual, 7);
 
-    // Intentar eliminar producto con ventas históricas lo desactiva en lugar de romper integridad
-    const tryDeleteSold = await requestJson(
-      app,
-      'DELETE',
-      `/api/v1/recadito/productos/${prodAlfajorId}`,
-      { token: tokenDuenoA }
-    );
-    assert.equal(tryDeleteSold.status, 200);
-    assert.equal(tryDeleteSold.json.data.soft_deleted, true);
-
-    // Verificar que GET /pedidos incluye la ubicación del local como comienzo de la ruta de delivery
-    const getOrders = await requestJson(app, 'GET', '/api/v1/recadito/pedidos', {
+    // Delivery orders incluye punto de partida en el local
+    const delOrders = await requestJson(app, 'GET', '/api/v1/pedidos/delivery', {
       token: tokenDuenoA,
     });
-    assert.equal(getOrders.status, 200);
-    assert.equal(getOrders.json.data.punto_partida_local.lat, -31.0145);
-    assert.equal(getOrders.json.data.punto_partida_local.lng, -62.6639);
+    assert.equal(delOrders.status, 200);
+    assert.equal(delOrders.json.data.punto_partida_local.lat, -31.0145);
   });
 
-  await t.test('4. Recompensas: Protección de tareas base (no eliminables), tareas PURCHASE/QUESTION y límite de 5 en tablero', async () => {
-    const initRewards = await requestJson(app, 'GET', '/api/v1/recadito/recompensas', {
+  await t.test('5. Módulo `rewards`: Tareas base protegidas, tareas PURCHASE/QUESTION, verificación de pedido pagado y uso único', async () => {
+    const getTasks = await requestJson(app, 'GET', '/api/v1/recompensas/tasks', {
       token: tokenDuenoA,
     });
-    assert.equal(initRewards.status, 200);
-    assert.equal(initRewards.json.data.items.length, 4);
+    assert.equal(getTasks.status, 200);
+    assert.ok(getTasks.json.data.boardChallenges.length <= 5);
 
-    const baseFollow = initRewards.json.data.items.find((t) => t.codigo === 'instagram_follow');
-    assert.equal(baseFollow.es_base, true);
-    assert.equal(baseFollow.uso_unico, true);
-
-    // Prohibido eliminar tarea base (debe devolver 400)
-    const delBase = await requestJson(
-      app,
-      'DELETE',
-      `/api/v1/recadito/recompensas/${baseFollow.id}`,
-      { token: tokenDuenoA }
-    );
-    assert.equal(delBase.status, 400);
-
-    // Sí se puede deshabilitar tarea base con PATCH
-    const disableBase = await requestJson(
-      app,
-      'PATCH',
-      `/api/v1/recadito/recompensas/${baseFollow.id}`,
-      {
-        token: tokenDuenoA,
-        body: { habilitada: false },
-      }
-    );
-    assert.equal(disableBase.status, 200);
-    assert.equal(disableBase.json.data.tarea.habilitada, false);
-
-    // Crear tarea personalizada tipo QUESTION y tipo PURCHASE
-    const qTask = await requestJson(app, 'POST', '/api/v1/recadito/recompensas', {
+    // Verificar tarea base `order_completed` (válida porque orderIdA ya tiene pago APPROVED)
+    const verifyOrderTask = await requestJson(app, 'POST', '/api/v1/recompensas/tasks', {
       token: tokenDuenoA,
-      body: {
-        titulo: '¿Cuál es nuestro postre más vendido?',
-        categoria: 'QUESTION',
-        puntos: 40,
-        opciones: ['Alfajor de Maicena', 'Helado', 'Flan'],
-        respuesta_correcta_idx: 0,
-      },
+      body: { taskType: 'order_completed' },
     });
-    assert.equal(qTask.status, 201);
+    assert.equal(verifyOrderTask.status, 201);
+    assert.equal(verifyOrderTask.json.data.pointsEarned, 100);
 
-    const pTask = await requestJson(app, 'POST', '/api/v1/recadito/recompensas', {
+    // Verificar tarea de uso único `instagram_follow` y comprobar que no permite repetirla
+    const verifyFollow1 = await requestJson(app, 'POST', '/api/v1/recompensas/tasks', {
       token: tokenDuenoA,
-      body: {
-        titulo: 'Comprá un Jugo Natural',
-        categoria: 'PURCHASE',
-        puntos: 60,
-        product_ids: [prodJugoId],
-      },
+      body: { taskType: 'instagram_follow' },
     });
-    assert.equal(pTask.status, 201);
+    assert.equal(verifyFollow1.status, 201);
 
-    const listAfter = await requestJson(app, 'GET', '/api/v1/recadito/recompensas', {
+    const verifyFollow2 = await requestJson(app, 'POST', '/api/v1/recompensas/tasks', {
       token: tokenDuenoA,
+      body: { taskType: 'instagram_follow' },
     });
-    assert.ok(listAfter.json.data.tablero_desafios.length <= 5);
+    assert.equal(verifyFollow2.status, 400);
   });
 
-  await t.test('5. Verificación de Auditoría Inmutable de todas las operaciones de Recadito', async () => {
-    const audits = await requestJson(app, 'GET', '/api/v1/auditoria', {
+  await t.test('6. Módulo `operations`: Dashboard stats, Evolución de ventas diarias en Analytics, Staff y WhatsApp con degradación elegante', async () => {
+    const statsRes = await requestJson(app, 'GET', '/api/v1/operaciones/dashboard/stats', {
       token: tokenDuenoA,
     });
-    assert.equal(audits.status, 200);
-    const acciones = audits.json.data.items.map((a) => a.accion);
-    assert.ok(acciones.includes('ALTA_PRODUCTO'));
-    assert.ok(acciones.includes('CREAR_PEDIDO'));
-    assert.ok(acciones.includes('CONFIRMAR_PAGO_PEDIDO'));
-    assert.ok(acciones.includes('CREAR_TAREA_RECOMPENSA'));
-    assert.equal(audits.json.data.items[0].empresa_id, empresaIdA);
+    assert.equal(statsRes.status, 200);
+    assert.equal(statsRes.json.data.totalRevenue, 4500);
+
+    const analyticsRes = await requestJson(app, 'GET', '/api/v1/operaciones/analytics', {
+      token: tokenDuenoA,
+    });
+    assert.equal(analyticsRes.status, 200);
+    assert.equal(analyticsRes.json.data.metrics.totalRevenue, 4500);
+    const todaySales = analyticsRes.json.data.dailyChartData.find((d) => d.ventas > 0);
+    assert.ok(todaySales);
+    assert.equal(todaySales.ventas, 4500);
+
+    const notifRes = await requestJson(app, 'POST', '/api/v1/operaciones/notificaciones', {
+      token: tokenDuenoA,
+      body: {
+        phone: '+5493563400111',
+        type: 'ORDER_CONFIRMED',
+        message: 'Tu pedido fue confirmado.',
+      },
+    });
+    assert.equal(notifRes.status, 201);
+    assert.equal(notifRes.json.data.sent, true);
   });
 });

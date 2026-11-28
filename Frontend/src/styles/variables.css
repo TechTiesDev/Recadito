@@ -1,64 +1,135 @@
-/* ─── RECADITO — CAPA DE TOKENS DE TEMA (PRESERVACIÓN DE IDENTIDAD VISUAL) ─── */
+/* ─── RECADITO — CSS VARIABLES (IDENTIDAD VISUAL INTACTA + TOKENS MODULAR CORE) ─── */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap');
+@import url('https://unpkg.com/leaflet@1.9.4/dist/leaflet.css');
 
 :root {
-  /* Paleta original comercial vibrante de Recadito */
+  /* Colores primarios */
   --primary: #FF6B35;
   --primary-dark: #E55A2B;
   --primary-light: #FF9A76;
 
+  /* Colores secundarios */
   --secondary: #2EC4B6;
   --secondary-dark: #249C91;
   --secondary-light: #6EDFD6;
 
+  /* Acentos */
   --accent: #FFBE0B;
   --accent-dark: #E5A800;
 
+  /* Fondos */
   --bg-color: #FFF8F0;
   --surface: #FFFFFF;
   --surface-hover: #F8F9FA;
   --surface-raised: #FFFCF9;
 
+  /* Texto */
   --text-primary: #2D3436;
   --text-secondary: #636E72;
   --text-inverse: #FFFFFF;
   --text-muted: #B2BEC3;
 
+  /* Estados */
   --success: #00B894;
   --success-bg: #E6F8F4;
+  --success-border: #B2EBE2;
+
   --error: #FF6B6B;
   --error-bg: #FFE5E5;
+  --error-border: #FFBDBD;
+
   --warning: #FDCB6E;
   --warning-bg: #FFF5E6;
+  --warning-border: #FDEAB2;
 
-  /* Mapeo de Tokens del Core Blueprint hacia la Identidad Visual de Recadito */
+  --info: #74B9FF;
+  --info-bg: #EBF4FF;
+  --info-border: #B2D9FF;
+
+  /* Badge de estados de pedido */
+  --badge-pending-bg: #FFF5E6;
+  --badge-pending-color: #E5A800;
+  --badge-confirmed-bg: #EBF4FF;
+  --badge-confirmed-color: #0984E3;
+  --badge-preparing-bg: #FFF1EC;
+  --badge-preparing-color: #E55A2B;
+  --badge-delivering-bg: #E6F8F4;
+  --badge-delivering-color: #00B894;
+  --badge-delivered-bg: #D4EDDA;
+  --badge-delivered-color: #155724;
+  --badge-cancelled-bg: #FFE5E5;
+  --badge-cancelled-color: #C0392B;
+
+  /* Tipografía */
+  --font-heading: 'Outfit', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 1.875rem;
+  --font-size-4xl: 2.25rem;
+
+  /* Espaciado */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+
+  /* Radios */
+  --radius-sm: 8px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-xl: 32px;
+  --radius-full: 9999px;
+
+  /* Sombras */
+  --shadow-sm: 0 2px 8px rgba(255, 107, 53, 0.08);
+  --shadow-md: 0 4px 16px rgba(255, 107, 53, 0.12);
+  --shadow-lg: 0 8px 24px rgba(255, 107, 53, 0.15);
+  --shadow-xl: 0 16px 40px rgba(255, 107, 53, 0.18);
+
+  /* Transiciones + Skill transiciones-suaves-ui (60fps) */
+  --transition-fast: 0.15s ease-in-out;
+  --transition-normal: 0.3s ease-in-out;
+  --transition-slow: 0.5s ease-in-out;
+  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration-ui: 500ms;
+  --duration-chart: 520ms;
+
+  /* Touch targets — mínimo 48px */
+  --touch-target-min: 48px;
+  --btn-height-sm: 36px;
+  --btn-height-md: 48px;
+  --btn-height-lg: 56px;
+
+  /* Z-index */
+  --z-dropdown: 100;
+  --z-modal: 200;
+  --z-toast: 300;
+  --z-tooltip: 400;
+
+  /* Mapeo de Tokens del Core Blueprint */
   --color-bg: var(--bg-color);
   --color-surface: var(--surface);
   --color-surface-elevated: var(--surface-raised);
   --color-border: #F0E2D4;
   --color-text: var(--text-primary);
   --color-text-muted: var(--text-secondary);
-
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-dark);
   --color-success: var(--success);
   --color-warning: var(--accent-dark);
   --color-error: var(--error);
-
-  /* Tipografía y Dimensiones Táctiles */
-  --font-heading: 'Outfit', sans-serif;
-  --font-body: 'Inter', sans-serif;
-  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --touch-target-min: 48px;
-  --radius-sm: 8px;
-  --radius-md: 16px;
-  --radius-lg: 24px;
-
-  /* Skill: transiciones-suaves-ui (60fps) */
-  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --duration-ui: 500ms;
-  --duration-chart: 520ms;
 }
 
 [data-theme="dark"] {
@@ -66,7 +137,20 @@
   --surface: #16213E;
   --surface-hover: #0F3460;
   --surface-raised: #1E2A4A;
+
   --text-primary: #F8F9FA;
   --text-secondary: #B2BEC3;
+  --text-muted: #636E72;
   --color-border: #2A3A5E;
+
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.45);
+
+  --badge-pending-bg: rgba(253, 203, 110, 0.15);
+  --badge-confirmed-bg: rgba(116, 185, 255, 0.15);
+  --badge-preparing-bg: rgba(255, 107, 53, 0.15);
+  --badge-delivering-bg: rgba(0, 184, 148, 0.15);
+  --badge-delivered-bg: rgba(0, 184, 148, 0.25);
+  --badge-cancelled-bg: rgba(255, 107, 107, 0.15);
 }

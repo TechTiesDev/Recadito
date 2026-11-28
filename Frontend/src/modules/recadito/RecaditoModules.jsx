@@ -1,21 +1,203 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../../core/api';
+import { authStore } from '../../core/authStore';
 import { registerFrontendModule } from '../../core/moduleRegistry';
 
-/**
- * Vista 1: Productos e Inventario Unificados (Sin badge de "Stock Normal", con alertas Stock Bajo/Agotado y botón Eliminar)
- */
+// ============================================================================
+// 1. VISTA SELLER: DASHBOARD Y ANALÍTICAS (Evolución Diaria, Mensual y Top)
+// ============================================================================
+export function DashboardAnalyticsView() {
+  const [stats, setStats] = useState(null);
+  const [analytics, setAnalytics] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  async function loadAll() {
+    setLoading(true);
+    try {
+      const [sRes, aRes] = await Promise.all([
+        apiRequest('/operaciones/dashboard/stats'),
+        apiRequest('/operaciones/analytics'),
+      ]);
+      setStats(sRes);
+      setAnalytics(aRes);
+    } catch {
+      // Ignorar errores iniciales
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const maxDaily = Math.max(
+    1,
+    ...(analytics?.dailyChartData || []).map((d) => Number(d.ventas || 0))
+  );
+  const maxMonthly = Math.max(
+    1,
+    ...(analytics?.monthlyChartData || []).map((m) => Number(m.ventas || 0))
+  );
+
+  return (
+    <div className="view-section active stack-md">
+      <div className="flex-between">
+        <div>
+          <h2>📊 Panel del Vendedor y Analíticas</h2>
+          <p className="text-secondary">
+            Resumen en tiempo real de ingresos aprobados, evolución de ventas diarias e inventario.
+          </p>
+        </div>
+        <button type="button" className="btn btn-outline btn-sm" onClick={loadAll} disabled={loading}>
+          🔄 Actualizar datos
+        </button>
+      </div>
+
+      <div className="grid-cards">
+        <div className="card stack-md">
+          <span className="text-xs font-bold text-secondary">INGRESOS APROBADOS</span>
+          <strong style={{ fontSize: '2rem', color: 'var(--success)' }}>
+            ${Number(stats?.totalRevenue || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+          </strong>
+          <span className="text-xs text-muted">Facturación confirmada</span>
+        </div>
+
+        <div className="card stack-md">
+          <span className="text-xs font-bold text-secondary">PEDIDOS ACTIVOS</span>
+          <strong style={{ fontSize: '2rem', color: 'var(--primary)' }}>
+            {stats?.activeOrdersCount ?? 0}
+          </strong>
+          <span className="text-xs text-muted">En confirmación, preparación o reparto</span>
+        </div>
+
+        <div className="card stack-md">
+          <span className="text-xs font-bold text-secondary">ALERTAS DE STOCK</span>
+          <strong style={{ fontSize: '2rem', color: (stats?.lowStockCount || 0) > 0 ? 'var(--error)' : 'var(--success)' }}>
+            {stats?.lowStockCount ?? 0}
+          </strong>
+          <span className="text-xs text-muted">Productos en nivel crítico o agotados</span>
+        </div>
+
+        <div className="card stack-md">
+          <span className="text-xs font-bold text-secondary">TICKET PROMEDIO</span>
+          <strong style={{ fontSize: '2rem', color: 'var(--secondary-dark)' }}>
+            ${Number(analytics?.metrics?.ticketAverage || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+          </strong>
+          <span className="text-xs text-muted">Sobre {analytics?.metrics?.totalOrders ?? 0} pedidos</span>
+        </div>
+      </div>
+
+      {/* Gráfico: Evolución de Ventas Diarias (Incluyendo el día actual completo 23:59:59.999) */}
+      <div className="card stack-md">
+        <h3>📈 Evolución de Ventas Diarias</h3>
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '0.5rem', height: '180px', paddingTop: '1rem', overflowX: 'auto' }}>
+          {(analytics?.dailyChartData || []).slice(-14).map((d) => {
+            const pct = Math.max(6, Math.round((Number(d.ventas || 0) / maxDaily) * 100));
+            return (
+              <div
+                key={d.date}
+                style={{ flex: '1 0 44px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.35rem', height: '100%', justifyContent: 'flex-end' }}
+                title={`${d.date}: $${Number(d.ventas).toLocaleString('es-AR')} (${d.pedidos} pedidos)`}
+              >
+                <span style={{ fontSize: '0.7rem', fontWeight: 700, color: 'var(--primary)' }}>
+                  {d.ventas > 0 ? `$${Math.round(d.ventas)}` : ''}
+                </span>
+                <div
+                  style={{
+                    width: '100%',
+                    maxWidth: '32px',
+                    height: `${pct}%`,
+                    background: d.ventas > 0 ? 'linear-gradient(180deg, var(--primary) 0%, var(--primary-dark) 100%)' : 'var(--surface-hover)',
+                    borderRadius: '6px 6px 0 0',
+                    transition: 'height var(--duration-chart) var(--ease-out-quart)',
+                  }}
+                />
+                <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{d.date.slice(5)}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid-cards">
+        <div className="card stack-md">
+          <h3>📅 Ingreso Mensual</h3>
+          <div className="stack-md">
+            {(analytics?.monthlyChartData || []).filter((m) => m.ventas > 0).length === 0 ? (
+              <p className="text-secondary text-sm">Aún no hay ventas confirmadas este año.</p>
+            ) : (
+              (analytics?.monthlyChartData || [])
+                .filter((m) => m.ventas > 0)
+                .map((m) => (
+                  <div key={m.name} className="stack-md" style={{ gap: '0.25rem' }}>
+                    <div className="flex-between text-sm">
+                      <strong>{m.name}</strong>
+                      <span>${Number(m.ventas).toLocaleString('es-AR', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div style={{ height: '10px', background: 'var(--surface-hover)', borderRadius: '999px', overflow: 'hidden' }}>
+                      <div
+                        className="progress-bar-fill"
+                        style={{
+                          width: `${Math.min(100, (m.ventas / maxMonthly) * 100)}%`,
+                          background: 'var(--secondary)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))
+            )}
+          </div>
+        </div>
+
+        <div className="card stack-md">
+          <h3>🏆 Productos Más Vendidos</h3>
+          {(analytics?.topProducts || []).length === 0 ? (
+            <p className="text-secondary text-sm">Sin productos vendidos en el período.</p>
+          ) : (
+            <div className="stack-md">
+              {(analytics?.topProducts || []).map((tp, idx) => (
+                <div key={tp.name} className="flex-between">
+                  <span>
+                    <strong>#{idx + 1}</strong> {tp.name}
+                  </span>
+                  <span className="badge badge-success">{tp.value} u. vendidas</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 2. VISTA SELLER: PRODUCTOS E INVENTARIO UNIFICADOS
+// (Sin badge "Stock Normal", con alertas Stock Bajo/Agotado, CSV y Eliminar)
+// ============================================================================
 export function ProductosInventarioView() {
-  const [data, setData] = useState({ items: [], resumen: { total_activos: 0, stock_normal: 0, stock_bajo: 0, agotados: 0 } });
+  const [data, setData] = useState({
+    items: [],
+    resumen: { total_activos: 0, stock_normal: 0, stock_bajo: 0, agotados: 0 },
+  });
   const [tab, setTab] = useState('all'); // 'all' | 'low_stock' | 'inactive'
   const [search, setSearch] = useState('');
-  const [form, setForm] = useState({ codigo: '', nombre: '', categoria: '', precio: '', stock_actual: '10', stock_minimo: '3' });
+  const [form, setForm] = useState({
+    codigo: '',
+    nombre: '',
+    categoria: '',
+    precio: '',
+    imagen_url: '',
+    stock_actual: '10',
+    stock_minimo: '3',
+  });
   const [editingId, setEditingId] = useState(null);
   const [feedback, setFeedback] = useState(null);
 
   async function loadProducts() {
     try {
-      const res = await apiRequest('/recadito/productos?include_inactive=true');
+      const res = await apiRequest('/productos?include_inactive=true');
       setData(res);
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
@@ -33,19 +215,20 @@ export function ProductosInventarioView() {
         codigo: form.codigo || undefined,
         nombre: form.nombre,
         categoria: form.categoria || null,
+        imagen_url: form.imagen_url || null,
         precio_centavos: Math.round(Number(form.precio || 0) * 100),
         stock_actual: Number(form.stock_actual || 0),
         stock_minimo: Number(form.stock_minimo || 0),
       };
       if (editingId) {
-        await apiRequest(`/recadito/productos/${editingId}`, { method: 'PATCH', body: payload });
+        await apiRequest(`/productos/${editingId}`, { method: 'PATCH', body: payload });
         setFeedback({ type: 'ok', text: 'Producto e inventario actualizados.' });
       } else {
-        await apiRequest('/recadito/productos', { method: 'POST', body: payload });
-        setFeedback({ type: 'ok', text: 'Producto creado en catálogo e inventario.' });
+        await apiRequest('/productos', { method: 'POST', body: payload });
+        setFeedback({ type: 'ok', text: 'Producto creado con inventario.' });
       }
       setEditingId(null);
-      setForm({ codigo: '', nombre: '', categoria: '', precio: '', stock_actual: '10', stock_minimo: '3' });
+      setForm({ codigo: '', nombre: '', categoria: '', precio: '', imagen_url: '', stock_actual: '10', stock_minimo: '3' });
       loadProducts();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
@@ -55,9 +238,13 @@ export function ProductosInventarioView() {
   async function handleQuickStock(prod, delta) {
     const nextStock = Math.max(0, Number(prod.stock_actual || 0) + delta);
     try {
-      await apiRequest(`/recadito/productos/${prod.id}`, {
-        method: 'PATCH',
-        body: { stock_actual: nextStock },
+      await apiRequest('/productos/stock', {
+        method: 'PUT',
+        body: {
+          producto_id: prod.id,
+          stock_actual: nextStock,
+          stock_minimo: prod.stock_minimo,
+        },
       });
       loadProducts();
     } catch (err) {
@@ -67,9 +254,9 @@ export function ProductosInventarioView() {
 
   async function handleToggleActive(prod) {
     try {
-      await apiRequest(`/recadito/productos/${prod.id}`, {
+      await apiRequest(`/productos/${prod.id}`, {
         method: 'PATCH',
-        body: { activo: prod.activo ? 0 : 1 },
+        body: { activo: !prod.activo },
       });
       loadProducts();
     } catch (err) {
@@ -79,90 +266,91 @@ export function ProductosInventarioView() {
 
   async function handleDeleteProduct(prod) {
     try {
-      const res = await apiRequest(`/recadito/productos/${prod.id}`, { method: 'DELETE' });
-      setFeedback({
-        type: 'ok',
-        text: res.soft_deleted ? res.detail : 'Producto eliminado permanentemente.',
-      });
+      const res = await apiRequest(`/productos/${prod.id}`, { method: 'DELETE' });
+      setFeedback({ type: 'ok', text: res.message || 'Producto eliminado.' });
       loadProducts();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
   }
 
+  // Regla solicitada: Quitar span-badge de "Stock Normal (número)"
+  function getStockAlertBadge(p) {
+    if (p.stock_actual <= 0) {
+      return { label: '🔴 Agotado (0)', cls: 'badge badge-error' };
+    }
+    if (p.stock_actual <= p.stock_minimo) {
+      return { label: `🟡 Stock Bajo (${p.stock_actual})`, cls: 'badge badge-warning' };
+    }
+    return null;
+  }
+
   const filtered = (data.items || []).filter((p) => {
-    if (tab === 'inactive' && p.activo === 1) return false;
-    if (tab !== 'inactive' && p.activo === 0) return false;
+    if (tab === 'inactive' && p.activo) return false;
+    if (tab !== 'inactive' && !p.activo) return false;
     if (tab === 'low_stock' && p.stock_actual > p.stock_minimo && p.stock_actual > 0) return false;
     if (search && !p.nombre.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
-
-  // Regla solicitada: Sin badge para "Stock Normal", solo alertas Stock Bajo o Agotado
-  function getAlertBadge(p) {
-    if (p.stock_actual <= 0) return { label: '🔴 Agotado (0)', color: 'var(--color-error)' };
-    if (p.stock_actual <= p.stock_minimo) return { label: `🟡 Stock Bajo (${p.stock_actual})`, color: 'var(--color-warning)' };
-    return null;
-  }
 
   return (
     <div className="view-section active stack-md">
       <div className="flex-between">
         <div>
           <h2>📦 Productos e Inventario</h2>
-          <p style={{ color: 'var(--color-text-muted)' }}>
+          <p className="text-secondary">
             Cargá productos y controlá existencias de stock en un solo apartado.
           </p>
         </div>
       </div>
 
       {feedback && (
-        <div className="card" style={{ borderColor: feedback.type === 'error' ? 'var(--color-error)' : 'var(--color-success)' }}>
+        <div className="card" style={{ borderColor: feedback.type === 'error' ? 'var(--error)' : 'var(--success)' }}>
           {feedback.text}
         </div>
       )}
 
       <div className="grid-cards">
         <div className="card">
-          <div style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>Total Activos</div>
-          <strong style={{ fontSize: '1.6rem' }}>{data.resumen?.total_activos ?? 0}</strong>
+          <div className="text-xs font-bold text-secondary">TOTAL PRODUCTOS</div>
+          <strong className="text-2xl">{data.resumen?.total_activos ?? 0}</strong>
         </div>
         <div className="card">
-          <div style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>Stock Normal</div>
-          <strong style={{ fontSize: '1.6rem', color: 'var(--color-success)' }}>{data.resumen?.stock_normal ?? 0}</strong>
+          <div className="text-xs font-bold text-secondary">STOCK NORMAL</div>
+          <strong className="text-2xl text-success">{data.resumen?.stock_normal ?? 0}</strong>
         </div>
         <div className="card">
-          <div style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>Stock Bajo</div>
-          <strong style={{ fontSize: '1.6rem', color: 'var(--color-warning)' }}>{data.resumen?.stock_bajo ?? 0}</strong>
+          <div className="text-xs font-bold text-secondary">STOCK BAJO</div>
+          <strong className="text-2xl text-warning">{data.resumen?.stock_bajo ?? 0}</strong>
         </div>
         <div className="card">
-          <div style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>Agotados</div>
-          <strong style={{ fontSize: '1.6rem', color: 'var(--color-error)' }}>{data.resumen?.agotados ?? 0}</strong>
+          <div className="text-xs font-bold text-secondary">AGOTADOS</div>
+          <strong className="text-2xl text-error">{data.resumen?.agotados ?? 0}</strong>
         </div>
       </div>
 
       <form onSubmit={handleSaveProduct} className="card grid-cards">
         <input
-          className="input-field"
-          placeholder="Código (ej. ALF-01)"
+          className="input-base"
+          placeholder="Código (opcional)"
           value={form.codigo}
           onChange={(e) => setForm({ ...form, codigo: e.target.value })}
         />
         <input
-          className="input-field"
+          className="input-base"
           placeholder="Nombre del producto *"
           required
           value={form.nombre}
           onChange={(e) => setForm({ ...form, nombre: e.target.value })}
         />
         <input
-          className="input-field"
+          className="input-base"
           placeholder="Categoría (ej. Dulces, Bebidas)"
           value={form.categoria}
           onChange={(e) => setForm({ ...form, categoria: e.target.value })}
         />
         <input
-          className="input-field"
+          className="input-base"
           type="number"
           step="0.01"
           placeholder="Precio ($ ARS) *"
@@ -171,40 +359,40 @@ export function ProductosInventarioView() {
           onChange={(e) => setForm({ ...form, precio: e.target.value })}
         />
         <input
-          className="input-field"
+          className="input-base"
           type="number"
           placeholder="Stock Actual"
           value={form.stock_actual}
           onChange={(e) => setForm({ ...form, stock_actual: e.target.value })}
         />
         <input
-          className="input-field"
+          className="input-base"
           type="number"
           placeholder="Stock Mínimo (Alerta)"
           value={form.stock_minimo}
           onChange={(e) => setForm({ ...form, stock_minimo: e.target.value })}
         />
-        <button type="submit" className="touch-btn primary">
-          {editingId ? 'Guardar Cambios' : '+ Nuevo Producto e Inventario'}
+        <button type="submit" className="btn btn-primary">
+          {editingId ? 'Guardar Cambios' : '+ Nuevo Producto'}
         </button>
       </form>
 
       <div className="card flex-between" style={{ flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button type="button" className={`nav-tab ${tab === 'all' ? 'selected' : ''}`} onClick={() => setTab('all')}>
-            Todos Activos
+            📦 Todos Activos ({data.resumen?.total_activos ?? 0})
           </button>
           <button type="button" className={`nav-tab ${tab === 'low_stock' ? 'selected' : ''}`} onClick={() => setTab('low_stock')}>
-            ⚠️ Stock Bajo / Agotado
+            ⚠️ Stock Bajo / Agotado ({(data.resumen?.stock_bajo ?? 0) + (data.resumen?.agotados ?? 0)})
           </button>
           <button type="button" className={`nav-tab ${tab === 'inactive' ? 'selected' : ''}`} onClick={() => setTab('inactive')}>
-            Inactivos
+            ⚙️ Inactivos
           </button>
         </div>
         <input
-          className="input-field"
+          className="input-base"
           style={{ maxWidth: '280px' }}
-          placeholder="Buscar producto..."
+          placeholder="Buscar por nombre..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -212,55 +400,50 @@ export function ProductosInventarioView() {
 
       <div className="grid-cards">
         {filtered.map((p) => {
-          const alertBadge = getAlertBadge(p);
+          const badge = getStockAlertBadge(p);
           return (
             <div key={p.id} className="card stack-md">
               <div className="flex-between">
                 <div>
-                  <strong>{p.nombre}</strong>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+                  <h3>{p.nombre}</h3>
+                  <div className="text-xs text-secondary">
                     {p.codigo} {p.categoria ? `• ${p.categoria}` : ''}
                   </div>
                 </div>
-                {alertBadge && (
-                  <span className="badge" style={{ color: alertBadge.color, borderColor: alertBadge.color }}>
-                    {alertBadge.label}
-                  </span>
-                )}
+                {badge && <span className={badge.cls}>{badge.label}</span>}
               </div>
 
               <div className="flex-between">
-                <span style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--color-primary)' }}>
-                  ${(p.precio_centavos / 100).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
-                </span>
+                <strong style={{ fontSize: '1.3rem', color: 'var(--primary)' }}>
+                  ${Number(p.precio || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                </strong>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <button type="button" className="touch-btn" onClick={() => handleQuickStock(p, -1)}>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => handleQuickStock(p, -1)}>
                     -
                   </button>
-                  <span style={{ fontWeight: 700, minWidth: '48px', textAlign: 'center' }}>
-                    {p.stock_actual} u.
-                  </span>
-                  <button type="button" className="touch-btn" onClick={() => handleQuickStock(p, 1)}>
+                  <strong style={{ minWidth: '54px', textAlign: 'center' }}>{p.stock_actual} u.</strong>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => handleQuickStock(p, 1)}>
                     +
                   </button>
                 </div>
               </div>
 
-              <div className="flex-between" style={{ borderTop: '1px solid var(--color-border)', paddingTop: '0.75rem' }}>
-                <button type="button" className="touch-btn" onClick={() => handleToggleActive(p)}>
+              <div className="flex-between" style={{ borderTop: '1px solid var(--surface-hover)', paddingTop: '0.75rem' }}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => handleToggleActive(p)}>
                   {p.activo ? 'Desactivar' : 'Activar'}
                 </button>
                 <div style={{ display: 'flex', gap: '0.4rem' }}>
                   <button
                     type="button"
-                    className="touch-btn primary"
+                    className="btn btn-primary btn-sm"
                     onClick={() => {
                       setEditingId(p.id);
                       setForm({
                         codigo: p.codigo,
                         nombre: p.nombre,
                         categoria: p.categoria || '',
-                        precio: String(p.precio_centavos / 100),
+                        precio: String(p.precio),
+                        imagen_url: p.imagen_url || '',
                         stock_actual: String(p.stock_actual),
                         stock_minimo: String(p.stock_minimo),
                       });
@@ -268,7 +451,7 @@ export function ProductosInventarioView() {
                   >
                     Editar
                   </button>
-                  <button type="button" className="touch-btn danger" onClick={() => handleDeleteProduct(p)}>
+                  <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteProduct(p)}>
                     🗑️ Eliminar
                   </button>
                 </div>
@@ -281,143 +464,519 @@ export function ProductosInventarioView() {
   );
 }
 
-/**
- * Vista 2: Pedidos, Confirmación de Pago con Comprobante y Ruta de Reparto desde el Local
- */
-export function PedidosRepartoView() {
-  const [pedidosData, setPedidosData] = useState({ items: [], punto_partida_local: null });
+// ============================================================================
+// 3. VISTA SELLER: PEDIDOS, CONFIRMACIÓN DE PAGO, VISOR DE COMPROBANTE Y PDF
+// ============================================================================
+export function PedidosCobrosView() {
+  const [orders, setOrders] = useState([]);
+  const [receiptModalUrl, setReceiptModalUrl] = useState(null);
   const [feedback, setFeedback] = useState(null);
 
-  async function loadPedidos() {
+  async function loadOrders() {
     try {
-      const res = await apiRequest('/recadito/pedidos');
-      setPedidosData(res);
+      const res = await apiRequest('/pedidos');
+      setOrders(res.items || []);
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
   }
 
   useEffect(() => {
-    loadPedidos();
+    loadOrders();
   }, []);
 
-  async function handleConfirmPayment(pedidoId) {
+  async function handleConfirmPayment(orderId) {
     try {
-      await apiRequest(`/recadito/pedidos/${pedidoId}/estado`, {
+      await apiRequest(`/pedidos/${orderId}`, {
         method: 'PATCH',
-        body: { estado_pago: 'APPROVED' },
+        body: { paymentStatus: 'APPROVED' },
       });
-      setFeedback({ type: 'ok', text: 'Pago confirmado. El pedido pasó a CONFIRMED y descontó stock.' });
-      loadPedidos();
+      setFeedback({
+        type: 'ok',
+        text: 'Pago confirmado. El pedido pasó a CONFIRMED y descontó stock automáticamente.',
+      });
+      loadOrders();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
   }
 
-  async function handleUpdateOrderStatus(pedidoId, estado) {
+  async function handleChangeStatus(orderId, status) {
     try {
-      await apiRequest(`/recadito/pedidos/${pedidoId}/estado`, {
+      await apiRequest(`/pedidos/${orderId}`, {
         method: 'PATCH',
-        body: { estado },
+        body: { status },
       });
-      loadPedidos();
+      loadOrders();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
   }
 
-  const localStart = pedidosData.punto_partida_local;
+  function handlePrintReceiptPdf(order) {
+    const win = window.open('', '_blank', 'width=640,height=720');
+    if (!win) return;
+    const rowsHtml = (order.orderItems || [])
+      .map(
+        (i) =>
+          `<tr><td>${i.product?.name || i.producto_nombre}</td><td>${i.quantity}</td><td>$${Number(i.subtotal).toFixed(2)}</td></tr>`
+      )
+      .join('');
+    win.document.write(`
+      <html>
+        <head><title>Comprobante Recadito #${order.numero_pedido}</title></head>
+        <body style="font-family: sans-serif; padding: 24px;">
+          <h2>Recadito — Comprobante de Pedido #${order.numero_pedido}</h2>
+          <p><strong>Cliente:</strong> ${order.client?.name} (${order.client?.phone})</p>
+          <p><strong>Dirección:</strong> ${order.address}</p>
+          <p><strong>Estado de Pago:</strong> ${order.payment?.status}</p>
+          <table border="1" cellpadding="8" cellspacing="0" width="100%">
+            <thead><tr><th>Producto</th><th>Cant.</th><th>Subtotal</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <h3>Total: $${Number(order.total).toFixed(2)}</h3>
+          <script>window.print();</script>
+        </body>
+      </html>
+    `);
+    win.document.close();
+  }
 
   return (
     <div className="view-section active stack-md">
       <div className="flex-between">
         <div>
-          <h2>🛒 Pedidos y Reparto</h2>
-          <p style={{ color: 'var(--color-text-muted)' }}>
-            Confirmación de comprobantes de pago y hoja de ruta iniciando desde la ubicación del local.
+          <h2>🛒 Gestión de Pedidos y Cobros</h2>
+          <p className="text-secondary">
+            Verificá comprobantes de transferencia y confirmá el pago antes de la preparación y entrega.
           </p>
         </div>
       </div>
 
-      {localStart && (
-        <div className="card flex-between">
-          <div>
-            <strong>🏪 Punto de Partida de Ruta (Local): {localStart.nombre}</strong>
-            <div style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-              {localStart.direccion} — GPS: ({localStart.lat}, {localStart.lng})
-            </div>
-          </div>
-          <span className="badge">Inicio de Recorrido</span>
-        </div>
-      )}
-
       {feedback && <div className="card">{feedback.text}</div>}
 
       <div className="grid-cards">
-        {(pedidosData.items || []).map((ped) => (
-          <div key={ped.id} className="card stack-md">
-            <div className="flex-between">
-              <strong>Pedido #{ped.numero_pedido}</strong>
-              <span className="badge">{ped.estado}</span>
-            </div>
-            <div style={{ fontSize: '0.88rem' }}>
-              <div>👤 Cliente: <strong>{ped.cliente_nombre}</strong> ({ped.cliente_telefono})</div>
-              <div>📍 Entrega: {ped.direccion}</div>
-              <div>💳 Pago: <strong>{ped.estado_pago === 'APPROVED' ? 'Pago Confirmado ✓' : 'Pago Pendiente ⏳'}</strong></div>
-            </div>
-            <div className="flex-between">
-              <strong style={{ fontSize: '1.2rem', color: 'var(--color-primary)' }}>
-                ${(ped.total_centavos / 100).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
-              </strong>
-              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                {ped.estado_pago !== 'APPROVED' && ped.estado !== 'CANCELLED' && (
-                  <button
-                    type="button"
-                    className="touch-btn primary"
-                    onClick={() => handleConfirmPayment(ped.id)}
-                  >
-                    Confirmar Pago ✅
+        {orders.map((o) => {
+          const isPaid = o.payment?.status === 'APPROVED' || o.estado_pago === 'APPROVED';
+          const receiptUrl = o.payment?.receiptUrl || o.comprobante_url;
+          return (
+            <div key={o.id} className="card stack-md">
+              <div className="flex-between">
+                <strong>Pedido #{o.numero_pedido}</strong>
+                <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <span className={`badge ${isPaid ? 'badge-success' : 'badge-warning'}`}>
+                    {isPaid ? 'Pago Confirmado ✓' : 'Pago Pendiente ⏳'}
+                  </span>
+                  <span className="badge">{o.status}</span>
+                </div>
+              </div>
+
+              <div className="text-sm stack-md" style={{ gap: '0.25rem' }}>
+                <div>👤 <strong>{o.client?.name}</strong> — 📞 {o.client?.phone}</div>
+                <div>📍 {o.address}</div>
+                {(o.orderItems || []).map((item) => (
+                  <div key={item.id} className="text-xs text-secondary">
+                    • {item.quantity}x {item.product?.name || item.producto_nombre} (${Number(item.subtotal).toLocaleString('es-AR')})
+                  </div>
+                ))}
+              </div>
+
+              {receiptUrl && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setReceiptModalUrl(receiptUrl)}
+                >
+                  Ver Comprobante de Pago 📄
+                </button>
+              )}
+
+              <div className="flex-between" style={{ borderTop: '1px solid var(--surface-hover)', paddingTop: '0.75rem', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '1.25rem', color: 'var(--primary)' }}>
+                  ${Number(o.total).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                </strong>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {!isPaid && o.status !== 'CANCELLED' && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => handleConfirmPayment(o.id)}>
+                      Confirmar Pago ✅
+                    </button>
+                  )}
+                  {o.status === 'CONFIRMED' && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleChangeStatus(o.id, 'PREPARING')}>
+                      Preparar 🍳
+                    </button>
+                  )}
+                  {o.status === 'PREPARING' && (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleChangeStatus(o.id, 'DELIVERING')}>
+                      Enviar a Reparto 🛵
+                    </button>
+                  )}
+                  {o.status === 'DELIVERING' && (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => handleChangeStatus(o.id, 'DELIVERED')}>
+                      Marcar Entregado ✓
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => handlePrintReceiptPdf(o)}>
+                    🖨️ PDF
                   </button>
-                )}
-                {ped.estado === 'CONFIRMED' && (
-                  <button type="button" className="touch-btn" onClick={() => handleUpdateOrderStatus(ped.id, 'PREPARING')}>
-                    Preparar
-                  </button>
-                )}
-                {ped.estado === 'PREPARING' && (
-                  <button type="button" className="touch-btn" onClick={() => handleUpdateOrderStatus(ped.id, 'DELIVERING')}>
-                    En Reparto
-                  </button>
-                )}
-                {ped.estado === 'DELIVERING' && (
-                  <button type="button" className="touch-btn primary" onClick={() => handleUpdateOrderStatus(ped.id, 'DELIVERED')}>
-                    Entregado
-                  </button>
-                )}
+                </div>
               </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {receiptModalUrl && (
+        <div className="modal-overlay" onClick={() => setReceiptModalUrl(null)}>
+          <div className="modal stack-md" onClick={(e) => e.stopPropagation()}>
+            <div className="flex-between">
+              <h3>📄 Comprobante de Pago</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReceiptModalUrl(null)}>
+                ✕
+              </button>
+            </div>
+            <img
+              src={receiptModalUrl}
+              alt="Comprobante de transferencia"
+              style={{ maxHeight: '70vh', margin: '0 auto', borderRadius: 'var(--radius-md)' }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-/**
- * Vista 3: Recompensas y Tablero de Desafíos (Tareas base protegidas + Tareas PURCHASE / QUESTION)
- */
-export function RecompensasView() {
-  const [data, setData] = useState({ items: [], tablero_desafios: [] });
-  const [titulo, setTitulo] = useState('');
-  const [categoria, setCategoria] = useState('QUESTION');
-  const [puntos, setPuntos] = useState('30');
-  const [opciones, setOpciones] = useState('Opción A, Opción B');
+// ============================================================================
+// 4. VISTA DELIVERY: REPARTO Y RUTA ÓPTIMA INICIANDO EN LA UBICACIÓN DEL LOCAL
+// ============================================================================
+export function DeliveryRouteView() {
+  const [deliveryData, setDeliveryData] = useState({ items: [], punto_partida_local: null });
+  const [optimizedRoute, setOptimizedRoute] = useState([]);
+
+  async function loadDelivery() {
+    try {
+      const res = await apiRequest('/pedidos/delivery');
+      setDeliveryData(res);
+    } catch {
+      // Ignorar error
+    }
+  }
+
+  useEffect(() => {
+    loadDelivery();
+  }, []);
+
+  function handleGenerateOptimalRoute() {
+    const start = deliveryData.punto_partida_local || {
+      nombre: 'Local / Comercio',
+      direccion: 'Base del Local',
+      lat: -31.0145,
+      lng: -62.6639,
+    };
+
+    const unvisited = (deliveryData.items || []).filter((o) => o.lat && o.lng);
+    let current = { lat: Number(start.lat), lng: Number(start.lng) };
+    const ordered = [
+      {
+        step: 0,
+        label: `🏪 Local / Comercio (Inicio de Ruta): ${start.nombre}`,
+        address: start.direccion,
+        lat: current.lat,
+        lng: current.lng,
+      },
+    ];
+
+    while (unvisited.length > 0) {
+      let nearestIdx = 0;
+      let minDist = Infinity;
+      for (let i = 0; i < unvisited.length; i++) {
+        const d =
+          Math.pow(Number(unvisited[i].lat) - current.lat, 2) +
+          Math.pow(Number(unvisited[i].lng) - current.lng, 2);
+        if (d < minDist) {
+          minDist = d;
+          nearestIdx = i;
+        }
+      }
+      const nextOrder = unvisited.splice(nearestIdx, 1)[0];
+      current = { lat: Number(nextOrder.lat), lng: Number(nextOrder.lng) };
+      ordered.push({
+        step: ordered.length,
+        id: nextOrder.id,
+        label: `Pedido #${nextOrder.numero_pedido} — ${nextOrder.client?.name}`,
+        address: nextOrder.address,
+        lat: current.lat,
+        lng: current.lng,
+      });
+    }
+
+    setOptimizedRoute(ordered);
+  }
+
+  const start = deliveryData.punto_partida_local;
+
+  return (
+    <div className="view-section active stack-md">
+      <div className="flex-between" style={{ flexWrap: 'wrap' }}>
+        <div>
+          <h2>🛵 Mapa de Reparto y Ruta Óptima</h2>
+          <p className="text-secondary">
+            El recorrido comienza siempre desde la ubicación del local hacia los pedidos activos ({deliveryData.items?.length || 0}).
+          </p>
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          {optimizedRoute.length > 0 ? (
+            <button type="button" className="btn btn-outline" onClick={() => setOptimizedRoute([])}>
+              Limpiar Ruta
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={handleGenerateOptimalRoute}>
+              Generar Ruta Óptima
+            </button>
+          )}
+        </div>
+      </div>
+
+      {start && (
+        <div className="card flex-between">
+          <div>
+            <strong>🏪 Local / Comercio (Inicio de Ruta): {start.nombre}</strong>
+            <div className="text-sm text-secondary">
+              {start.direccion} — Coordenadas: ({start.lat}, {start.lng})
+            </div>
+          </div>
+          <span className="badge badge-info">Punto de Partida</span>
+        </div>
+      )}
+
+      {optimizedRoute.length > 0 && (
+        <div className="card stack-md">
+          <h3>🗺️ Hoja de Ruta Optimizada (Vecino Más Cercano desde el Local)</h3>
+          {optimizedRoute.map((stop) => (
+            <div key={stop.step} className="flex-between" style={{ borderBottom: '1px solid var(--surface-hover)', paddingBottom: '0.5rem' }}>
+              <div>
+                <strong>{stop.step === 0 ? '🚩 Partida' : `Parada #${stop.step}`}: {stop.label}</strong>
+                <div className="text-xs text-secondary">{stop.address} ({stop.lat}, {stop.lng})</div>
+              </div>
+              <a
+                className="btn btn-outline btn-sm"
+                href={`https://www.google.com/maps/search/?api=1&query=${stop.lat},${stop.lng}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Abrir GPS 📍
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 5. VISTA CLIENTE: CATÁLOGO, CARRITO Y CHECKOUT (Autocompletado, GPS y Recibo)
+// ============================================================================
+export function TiendaClienteView() {
+  const user = authStore.getState().user;
+  const [products, setProducts] = useState([]);
+  const [cart, setCart] = useState([]);
+  const [name, setName] = useState(user?.nombre || '');
+  const [phone, setPhone] = useState(user?.telefono || '');
+  const [address, setAddress] = useState('');
+  const [lat, setLat] = useState(-31.015);
+  const [lng, setLng] = useState(-62.664);
+  const [receiptUrl, setReceiptUrl] = useState('');
+  const [createdOrder, setCreatedOrder] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+
+  useEffect(() => {
+    apiRequest('/productos')
+      .then((res) => setProducts(res.items || []))
+      .catch(() => {});
+    apiRequest('/auth/me')
+      .then((res) => {
+        if (res.usuario?.nombre) setName(res.usuario.nombre);
+        if (res.usuario?.telefono) setPhone(res.usuario.telefono);
+      })
+      .catch(() => {});
+  }, []);
+
+  function addToCart(prod) {
+    setCart((prev) => {
+      const found = prev.find((i) => i.product.id === prod.id);
+      if (found) {
+        return prev.map((i) =>
+          i.product.id === prod.id ? { ...i, quantity: i.quantity + 1 } : i
+        );
+      }
+      return [...prev, { product: prod, quantity: 1 }];
+    });
+  }
+
+  function handleUseGps() {
+    if (!navigator.geolocation) {
+      setFeedback({ type: 'error', text: 'Tu navegador no soporta geolocalización GPS.' });
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLat(Number(pos.coords.latitude.toFixed(6)));
+        setLng(Number(pos.coords.longitude.toFixed(6)));
+        if (!address) {
+          setAddress(`Ubicación GPS (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`);
+        }
+        setFeedback({ type: 'ok', text: 'Ubicación GPS obtenida con éxito.' });
+      },
+      () => setFeedback({ type: 'error', text: 'No se pudo obtener la ubicación GPS.' })
+    );
+  }
+
+  function handleReceiptImageUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setReceiptUrl(String(reader.result || ''));
+    };
+    reader.readAsDataURL(file);
+  }
+
+  async function handlePlaceOrder(e) {
+    e.preventDefault();
+    if (cart.length === 0) return;
+    try {
+      const res = await apiRequest('/pedidos', {
+        method: 'POST',
+        body: {
+          name,
+          phone,
+          address,
+          lat,
+          lng,
+          receiptUrl: receiptUrl || undefined,
+          items: cart.map((i) => ({
+            productId: i.product.id,
+            quantity: i.quantity,
+          })),
+        },
+      });
+      setCreatedOrder(res.pedido);
+      setCart([]);
+      setFeedback({ type: 'ok', text: `¡Pedido #${res.pedido.numero_pedido} creado exitosamente!` });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    }
+  }
+
+  const cartTotal = cart.reduce((acc, i) => acc + Number(i.product.precio) * i.quantity, 0);
+
+  return (
+    <div className="view-section active stack-md">
+      <h2>🛍️ Catálogo y Pedido Online</h2>
+      {feedback && <div className="card">{feedback.text}</div>}
+
+      {createdOrder && (
+        <div className="card stack-md" style={{ borderColor: 'var(--success)' }}>
+          <h3>✅ Detalle de tu Pedido #{createdOrder.numero_pedido}</h3>
+          <p>Estado: <strong>{createdOrder.status}</strong> — Total: <strong>${Number(createdOrder.total).toLocaleString('es-AR')}</strong></p>
+          <p className="text-sm text-secondary">Dirección: {createdOrder.address}</p>
+        </div>
+      )}
+
+      <div className="grid-cards">
+        {products.map((p) => (
+          <div key={p.id} className="card stack-md">
+            <div className="flex-between">
+              <strong>{p.nombre}</strong>
+              {p.categoria && <span className="badge badge-warning">{p.categoria}</span>}
+            </div>
+            <strong style={{ fontSize: '1.25rem', color: 'var(--primary)' }}>
+              ${Number(p.precio).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+            </strong>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={p.stock_actual <= 0}
+              onClick={() => addToCart(p)}
+            >
+              {p.stock_actual > 0 ? '+ Agregar al Carrito' : 'Sin Stock'}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {cart.length > 0 && (
+        <form onSubmit={handlePlaceOrder} className="card stack-md">
+          <h3>🧾 Finalizar Pedido (Total: ${cartTotal.toLocaleString('es-AR', { minimumFractionDigits: 2 })})</h3>
+          <div className="grid-cards">
+            <div>
+              <label className="input-label">Nombre Completo (de tu cuenta) *</label>
+              <input className="input-base" required value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div>
+              <label className="input-label">Número de Contacto (se guardará en tu perfil) *</label>
+              <input className="input-base" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Ej. +54 9 3563 ..." />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex-between" style={{ marginBottom: '0.4rem' }}>
+              <label className="input-label" style={{ marginBottom: 0 }}>Dirección de Entrega *</label>
+              <button type="button" className="btn btn-outline btn-sm" onClick={handleUseGps}>
+                📍 Usar mi GPS
+              </button>
+            </div>
+            <input className="input-base" required value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Calle, número y referencias" />
+          </div>
+
+          <div>
+            <label className="input-label">Comprobante de Pago (Imagen de transferencia)</label>
+            <input type="file" accept="image/*" className="input-base" onChange={handleReceiptImageUpload} />
+          </div>
+
+          <button type="submit" className="btn btn-primary">
+            Continuar con el Envío 🚀
+          </button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 6. VISTA RECOMPENSAS Y TABLERO DE DESAFÍOS (5 MÁX. + TAREAS BASE PROTEGIDAS)
+// ============================================================================
+export function RecompensasDesafiosView({ onNavigateToCatalog }) {
+  const [boardData, setBoardData] = useState({
+    weeklyPoints: 0,
+    completedToday: [],
+    boardChallenges: [],
+    allTasks: [],
+  });
+  const [products, setProducts] = useState([]);
+  const [activeQuestionTask, setActiveQuestionTask] = useState(null);
+  const [selectedOptionIdx, setSelectedOptionIdx] = useState(0);
+
+  // Estado formulario creación/edición de tareas (Seller/Admin)
+  const [editingTaskId, setEditingTaskId] = useState(null);
+  const [title, setTitle] = useState('');
+  const [points, setPoints] = useState('30');
+  const [category, setCategory] = useState('PURCHASE'); // 'PURCHASE' | 'QUESTION'
+  const [selectedProductIds, setSelectedProductIds] = useState([]);
+  const [optionsText, setOptionsText] = useState('Respuesta 1, Respuesta 2');
+  const [correctOptionIndex, setCorrectOptionIndex] = useState(0);
   const [feedback, setFeedback] = useState(null);
 
   async function loadRewards() {
     try {
-      const res = await apiRequest('/recadito/recompensas');
-      setData(res);
+      const [tRes, pRes] = await Promise.all([
+        apiRequest('/recompensas/tasks'),
+        apiRequest('/productos'),
+      ]);
+      setBoardData(tRes);
+      setProducts(pRes.items || []);
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
@@ -427,11 +986,48 @@ export function RecompensasView() {
     loadRewards();
   }, []);
 
-  async function handleToggleTask(tarea) {
+  function handlePerformTask(task) {
+    if (task.type === 'order_completed' || task.category === 'PURCHASE') {
+      if (onNavigateToCatalog) onNavigateToCatalog();
+      setFeedback({
+        type: 'ok',
+        text: 'Realizá tu pedido en el catálogo. Una vez aprobado el pago por el admin, presioná "Verificar".',
+      });
+      return;
+    }
+    if (task.category === 'QUESTION') {
+      setActiveQuestionTask(task);
+      setSelectedOptionIdx(0);
+      return;
+    }
+    window.open('https://instagram.com', '_blank');
+  }
+
+  async function handleVerifyTask(task, optionIdx = undefined) {
     try {
-      await apiRequest(`/recadito/recompensas/${tarea.id}`, {
-        method: 'PATCH',
-        body: { habilitada: !tarea.habilitada },
+      const res = await apiRequest('/recompensas/tasks', {
+        method: 'POST',
+        body: {
+          taskType: task.id || task.type,
+          selectedOptionIndex: optionIdx,
+        },
+      });
+      setActiveQuestionTask(null);
+      setFeedback({ type: 'ok', text: `¡Desafío verificado! Ganaste +${res.pointsEarned} puntos.` });
+      loadRewards();
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    }
+  }
+
+  async function handleToggleBaseOrCustomTask(task) {
+    const updatedList = (boardData.allTasks || []).map((t) =>
+      (t.id || t.type) === (task.id || task.type) ? { ...t, enabled: !t.enabled } : t
+    );
+    try {
+      await apiRequest('/recompensas/config', {
+        method: 'PUT',
+        body: { taskList: updatedList },
       });
       loadRewards();
     } catch (err) {
@@ -439,109 +1035,278 @@ export function RecompensasView() {
     }
   }
 
-  async function handleCreateTask(e) {
-    e.preventDefault();
+  async function handleDeleteCustomTask(task) {
+    if (task.isBase) {
+      setFeedback({ type: 'error', text: 'Las tareas base no se pueden eliminar, solo deshabilitar.' });
+      return;
+    }
+    const updatedList = (boardData.allTasks || []).filter(
+      (t) => (t.id || t.type) !== (task.id || task.type)
+    );
     try {
-      const body =
-        categoria === 'QUESTION'
-          ? {
-              titulo,
-              categoria: 'QUESTION',
-              puntos: Number(puntos),
-              pregunta: titulo,
-              opciones: opciones.split(',').map((s) => s.trim()).filter(Boolean),
-              respuesta_correcta_idx: 0,
-            }
-          : {
-              titulo,
-              categoria: 'PURCHASE',
-              puntos: Number(puntos),
-              product_ids: ['prod-default-1'],
-            };
-
-      await apiRequest('/recadito/recompensas', { method: 'POST', body });
-      setTitulo('');
-      setFeedback({ type: 'ok', text: 'Tarea de recompensa creada.' });
+      await apiRequest('/recompensas/config', {
+        method: 'PUT',
+        body: { taskList: updatedList },
+      });
       loadRewards();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
   }
 
-  async function handleDeleteTask(tarea) {
+  async function handleSaveTaskForm(e) {
+    e.preventDefault();
+    const newTask = {
+      id: editingTaskId || `custom_${Date.now()}`,
+      type: editingTaskId || `custom_${Date.now()}`,
+      title,
+      points: Number(points || 20),
+      isBase: false,
+      enabled: true,
+      category,
+      productIds: category === 'PURCHASE' ? selectedProductIds.slice(0, 3) : undefined,
+      question: category === 'QUESTION' ? title : undefined,
+      options:
+        category === 'QUESTION'
+          ? optionsText.split(',').map((s) => s.trim()).filter(Boolean)
+          : undefined,
+      correctOptionIndex: category === 'QUESTION' ? Number(correctOptionIndex) : undefined,
+    };
+
+    const existingList = boardData.allTasks || [];
+    const updatedList = editingTaskId
+      ? existingList.map((t) => ((t.id || t.type) === editingTaskId ? { ...t, ...newTask, isBase: t.isBase } : t))
+      : [...existingList, newTask];
+
     try {
-      await apiRequest(`/recadito/recompensas/${tarea.id}`, { method: 'DELETE' });
+      await apiRequest('/recompensas/config', {
+        method: 'PUT',
+        body: { taskList: updatedList },
+      });
+      setEditingTaskId(null);
+      setTitle('');
+      setSelectedProductIds([]);
+      setFeedback({ type: 'ok', text: 'Configuración de tareas actualizada.' });
       loadRewards();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
     }
+  }
+
+  function toggleProductSelection(prodId) {
+    setSelectedProductIds((prev) => {
+      if (prev.includes(prodId)) return prev.filter((id) => id !== prodId);
+      if (prev.length >= 3) return prev;
+      return [...prev, prodId];
+    });
   }
 
   return (
     <div className="view-section active stack-md">
-      <h2>🏆 Recompensas y Tablero de Desafíos (Máx. 5 diarios)</h2>
+      <div className="flex-between">
+        <div>
+          <h2>🏆 Tablero de Desafíos y Configuración de Recompensas</h2>
+          <p className="text-secondary">
+            Hasta 5 desafíos diarios uno debajo del otro (reseteo diario; Seguir en Instagram por única vez).
+          </p>
+        </div>
+        <span className="badge badge-success" style={{ fontSize: '1rem', padding: '0.5rem 1rem' }}>
+          ⭐ Mis Puntos Semanales: {boardData.weeklyPoints} pts
+        </span>
+      </div>
+
       {feedback && <div className="card">{feedback.text}</div>}
 
-      <form onSubmit={handleCreateTask} className="card grid-cards">
-        <input
-          className="input-field"
-          placeholder="Título o Pregunta del desafío *"
-          required
-          value={titulo}
-          onChange={(e) => setTitulo(e.target.value)}
-        />
-        <select className="input-field" value={categoria} onChange={(e) => setCategoria(e.target.value)}>
-          <option value="QUESTION">Categoría: Pregunta</option>
-          <option value="PURCHASE">Categoría: Compra de Producto (1-3)</option>
-        </select>
-        {categoria === 'QUESTION' && (
-          <input
-            className="input-field"
-            placeholder="Respuestas posibles separadas por coma"
-            value={opciones}
-            onChange={(e) => setOpciones(e.target.value)}
-          />
-        )}
-        <input
-          className="input-field"
-          type="number"
-          placeholder="Puntos *"
-          value={puntos}
-          onChange={(e) => setPuntos(e.target.value)}
-        />
-        <button type="submit" className="touch-btn primary">
-          + Crear Tarea
-        </button>
-      </form>
-
-      <div className="stack-md">
-        {(data.items || []).map((t) => (
-          <div key={t.id} className="card flex-between">
-            <div>
-              <strong>{t.titulo}</strong> (+{t.puntos} pts)
-              <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-                {t.es_base ? '🔒 Tarea Base (No eliminable)' : `Categoría: ${t.categoria}`}
-                {t.uso_unico ? ' • Disponible por única vez' : ' • Reseteo diario'}
+      {/* Tablero Vertical de Desafíos (Máximo 5 tareas una debajo de la otra) */}
+      <div className="card stack-md">
+        <h3>🎯 Tablero de Desafíos del Día ({boardData.boardChallenges?.length || 0} / 5 máx.)</h3>
+        {(boardData.boardChallenges || []).map((task) => {
+          const key = task.id || task.type;
+          const isCompleted = (boardData.completedToday || []).includes(key);
+          return (
+            <div key={key} className="card flex-between" style={{ background: 'var(--surface-raised)' }}>
+              <div>
+                <strong>{task.title}</strong>{' '}
+                <span className="badge badge-warning">+{task.points} pts</span>
+                <div className="text-xs text-secondary">
+                  {task.singleUse ? 'Disponible por única vez' : 'Se resetea en el cambio del día'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                {isCompleted ? (
+                  <span className="badge badge-success">Completado Hoy ✓</span>
+                ) : (
+                  <>
+                    <button type="button" className="btn btn-outline btn-sm" onClick={() => handlePerformTask(task)}>
+                      Realizar
+                    </button>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => handleVerifyTask(task)}>
+                      Verificar
+                    </button>
+                  </>
+                )}
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <button type="button" className="touch-btn" onClick={() => handleToggleTask(t)}>
-                {t.habilitada ? 'Deshabilitar' : 'Habilitar'}
-              </button>
-              {!t.es_base && (
-                <button type="button" className="touch-btn danger" onClick={() => handleDeleteTask(t)}>
-                  Eliminar
-                </button>
-              )}
-            </div>
+          );
+        })}
+      </div>
+
+      {/* Modal para responder tarea tipo QUESTION */}
+      {activeQuestionTask && (
+        <div className="modal-overlay" onClick={() => setActiveQuestionTask(null)}>
+          <div className="modal stack-md" onClick={(e) => e.stopPropagation()}>
+            <h3>❓ {activeQuestionTask.question || activeQuestionTask.title}</h3>
+            {(activeQuestionTask.options || []).map((opt, idx) => (
+              <label key={opt} className="card flex-between" style={{ cursor: 'pointer', padding: '0.75rem 1rem' }}>
+                <span>{opt}</span>
+                <input
+                  type="radio"
+                  name="reward_question_opt"
+                  checked={selectedOptionIdx === idx}
+                  onChange={() => setSelectedOptionIdx(idx)}
+                />
+              </label>
+            ))}
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => handleVerifyTask(activeQuestionTask, selectedOptionIdx)}
+            >
+              Enviar y Verificar Respuesta
+            </button>
           </div>
-        ))}
+        </div>
+      )}
+
+      {/* Administración de Tareas (Crear / Editar / Deshabilitar Tareas Base) */}
+      <div className="card stack-md">
+        <h3>⚙️ Administrar Tareas (Compra de 1-3 productos o Pregunta)</h3>
+        <form onSubmit={handleSaveTaskForm} className="stack-md">
+          <div className="grid-cards">
+            <input
+              className="input-base"
+              placeholder="Título o pregunta de la tarea *"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <select className="input-base" value={category} onChange={(e) => setCategory(e.target.value)}>
+              <option value="PURCHASE">Categoría: Compra de Producto (máx. 3)</option>
+              <option value="QUESTION">Categoría: Pregunta con Respuestas Posibles</option>
+            </select>
+            <input
+              className="input-base"
+              type="number"
+              placeholder="Puntos *"
+              required
+              value={points}
+              onChange={(e) => setPoints(e.target.value)}
+            />
+          </div>
+
+          {category === 'PURCHASE' ? (
+            <div className="stack-md">
+              <span className="text-sm font-semibold">
+                Seleccioná de 1 a 3 productos del catálogo ({selectedProductIds.length}/3):
+              </span>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                {products.map((p) => {
+                  const selected = selectedProductIds.includes(p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-outline'}`}
+                      onClick={() => toggleProductSelection(p.id)}
+                    >
+                      {selected ? '✓ ' : ''}{p.nombre}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="grid-cards">
+              <input
+                className="input-base"
+                placeholder="Respuestas posibles separadas por coma"
+                value={optionsText}
+                onChange={(e) => setOptionsText(e.target.value)}
+              />
+              <input
+                className="input-base"
+                type="number"
+                min="0"
+                placeholder="Índice respuesta correcta (0, 1, 2...)"
+                value={correctOptionIndex}
+                onChange={(e) => setCorrectOptionIndex(Number(e.target.value))}
+              />
+            </div>
+          )}
+
+          <button type="submit" className="btn btn-primary">
+            {editingTaskId ? 'Guardar Tarea Editada' : '+ Crear Tarea'}
+          </button>
+        </form>
+
+        <div className="stack-md">
+          {(boardData.allTasks || []).map((t) => {
+            const key = t.id || t.type;
+            return (
+              <div key={key} className="card flex-between">
+                <div>
+                  <strong>{t.title}</strong> ({t.points} pts)
+                  <div className="text-xs text-secondary">
+                    {t.isBase ? '🔒 Tarea Base (No eliminable)' : `Categoría: ${t.category}`}
+                    {t.singleUse ? ' • Única vez' : ' • Reseteo diario'}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => {
+                      setEditingTaskId(key);
+                      setTitle(t.title);
+                      setPoints(String(t.points));
+                      if (t.category && t.category !== 'BASE') setCategory(t.category);
+                      if (Array.isArray(t.productIds)) setSelectedProductIds(t.productIds);
+                      if (Array.isArray(t.options)) setOptionsText(t.options.join(', '));
+                    }}
+                  >
+                    Editar
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${t.enabled !== false ? 'btn-secondary' : 'btn-outline'}`}
+                    onClick={() => handleToggleBaseOrCustomTask(t)}
+                  >
+                    {t.enabled !== false ? 'Deshabilitar' : 'Habilitar'}
+                  </button>
+                  {!t.isBase && (
+                    <button type="button" className="btn btn-danger btn-sm" onClick={() => handleDeleteCustomTask(t)}>
+                      Eliminar
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
 }
 
 export function registerRecaditoFrontendModules() {
+  registerFrontendModule({
+    id: 'dashboard-analytics',
+    label: 'Dashboard y Análisis',
+    icon: '📊',
+    roles: ['SUPERVISOR', 'DUENO', 'SOPORTE'],
+    component: DashboardAnalyticsView,
+  });
+
   registerFrontendModule({
     id: 'productos-inventario',
     label: 'Productos e Inventario',
@@ -551,18 +1316,34 @@ export function registerRecaditoFrontendModules() {
   });
 
   registerFrontendModule({
-    id: 'pedidos-reparto',
-    label: 'Pedidos y Reparto',
+    id: 'pedidos-cobros',
+    label: 'Pedidos y Cobros',
     icon: '🛒',
     roles: ['OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
-    component: PedidosRepartoView,
+    component: PedidosCobrosView,
+  });
+
+  registerFrontendModule({
+    id: 'reparto-gps',
+    label: 'Delivery y Ruta',
+    icon: '🛵',
+    roles: ['OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
+    component: DeliveryRouteView,
+  });
+
+  registerFrontendModule({
+    id: 'tienda-cliente',
+    label: 'Catálogo y Checkout',
+    icon: '🛍️',
+    roles: ['CLIENTE', 'OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
+    component: TiendaClienteView,
   });
 
   registerFrontendModule({
     id: 'recompensas',
     label: 'Recompensas',
     icon: '🏆',
-    roles: ['DUENO', 'SOPORTE'],
-    component: RecompensasView,
+    roles: ['CLIENTE', 'OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
+    component: RecompensasDesafiosView,
   });
 }
