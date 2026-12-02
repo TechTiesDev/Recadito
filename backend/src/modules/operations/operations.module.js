@@ -299,7 +299,28 @@ const operationsModule = {
             ORDER BY creado_en DESC
           `)
           .all(actor.empresa_id);
-        return { status: 200, data: { items: rows, total: rows.length } };
+
+        // C2: Contar clientes únicos con al menos una compra confirmada/cobrada (excluyendo CANCELLED y PENDING sin pago)
+        const clientesRow = db
+          .prepare(`
+            SELECT COUNT(DISTINCT p.cliente_id) AS total_clientes_compra
+            FROM pedidos p
+            JOIN usuarios u ON u.id = p.cliente_id
+            WHERE p.empresa_id = ?
+              AND u.rol = 'CLIENTE'
+              AND p.estado != 'CANCELLED'
+              AND (p.estado_pago = 'APPROVED' OR p.estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
+          `)
+          .get(actor.empresa_id);
+
+        return {
+          status: 200,
+          data: {
+            items: rows,
+            total: rows.length,
+            clientes_con_compras: Number(clientesRow?.total_clientes_compra || 0),
+          },
+        };
       },
     },
     {

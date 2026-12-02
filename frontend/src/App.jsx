@@ -5,6 +5,7 @@ import { getAvailableModulesForRole } from './core/moduleRegistry';
 import { LoginAndRegisterView } from './modules/auth/LoginAndRegisterView';
 import { SoporteConsoleView } from './modules/soporte/SoporteConsoleView';
 import { CompanyUsersAndAuditView } from './modules/core-views/CompanyUsersAndAuditView';
+import { DeliveryRouteView } from './modules/recadito/RecaditoModules';
 
 export function App() {
   const [auth, setAuth] = useState(authStore.getState());
@@ -17,8 +18,10 @@ export function App() {
       setAuth(next);
       if (next.isSoporte && !next.isInCompany) {
         setActiveTab('empresas');
+      } else if (next.user?.rol === 'CLIENTE') {
+        setActiveTab('tienda-cliente');
       } else if (next.isInCompany && activeTab === 'empresas') {
-        setActiveTab('personal');
+        setActiveTab('dashboard-analytics');
       }
     });
   }, [activeTab]);
@@ -27,11 +30,111 @@ export function App() {
     return <LoginAndRegisterView />;
   }
 
-  // Estado 1: SOPORTE fuera de una empresa -> Mostrar exclusivamente la Consola de Soporte
   const isSoporteOutside = auth.isSoporte && !auth.isInCompany;
-  // Estado 2: Usuario de empresa o SOPORTE dentro de una empresa (adopta vista de DUENO)
   const effectiveRole = auth.isSoporte && auth.isInCompany ? 'DUENO' : auth.user?.rol;
+
+  // F4: Rol DELIVERY solo accede a su vista restringida (Mapa + Lista de pedidos asignados con monto)
+  if (!isSoporteOutside && effectiveRole === 'DELIVERY') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-color)' }}>
+        <header
+          className="glass"
+          style={{
+            minHeight: '64px',
+            padding: '0.65rem 1rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
+            borderBottom: '1px solid var(--color-border)',
+            position: 'sticky',
+            top: 0,
+            zIndex: 50,
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: '1.35rem', fontFamily: 'var(--font-heading)', color: 'var(--primary)' }}>
+              Recadito Delivery
+            </strong>
+            <div className="text-xs text-secondary">{auth.user?.nombre}</div>
+          </div>
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => authStore.logout()}>
+            Cerrar Sesión
+          </button>
+        </header>
+        <main style={{ flex: 1, maxWidth: '1120px', width: '100%', margin: '0 auto', padding: '1.5rem' }}>
+          <DeliveryRouteView isDeliveryUser={true} />
+        </main>
+      </div>
+    );
+  }
+
   const projectModules = getAvailableModulesForRole(effectiveRole);
+  const currentTab =
+    !isSoporteOutside &&
+    activeTab !== 'personal' &&
+    activeTab !== 'auditoria' &&
+    !projectModules.some((m) => m.id === activeTab)
+      ? projectModules[0]?.id || 'personal'
+      : activeTab;
+
+  // X1: Estética clásica de Recadito para CLIENTE (Navbar superior sticky glass)
+  if (!isSoporteOutside && effectiveRole === 'CLIENTE') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-color)' }}>
+        <nav
+          className="glass"
+          style={{
+            minHeight: '64px',
+            padding: '0.65rem 1rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
+            borderBottom: '1px solid var(--color-border)',
+            position: 'sticky',
+            top: 0,
+            zIndex: 50,
+          }}
+        >
+          <strong style={{ fontSize: '1.35rem', fontFamily: 'var(--font-heading)', color: 'var(--primary)' }}>
+            Recadito
+          </strong>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+            {projectModules.map((mod) => (
+              <button
+                key={mod.id}
+                type="button"
+                className={`nav-tab ${currentTab === mod.id ? 'selected' : ''}`}
+                style={{ minHeight: '40px', padding: '0.35rem 0.75rem', fontSize: '0.85rem' }}
+                onClick={() => setActiveTab(mod.id)}
+              >
+                {mod.icon} {mod.label}
+              </button>
+            ))}
+          </div>
+
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => authStore.logout()}>
+            Salir
+          </button>
+        </nav>
+
+        <main style={{ flex: 1, maxWidth: '1120px', width: '100%', margin: '0 auto', padding: '1rem' }}>
+          {projectModules.map((mod) =>
+            currentTab === mod.id ? (
+              <mod.component
+                key={mod.id}
+                onNavigateToCatalog={() => setActiveTab('tienda-cliente')}
+              />
+            ) : null
+          )}
+        </main>
+      </div>
+    );
+  }
 
   async function handleExitCompanySoporte() {
     try {
@@ -57,36 +160,54 @@ export function App() {
 
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div style={{ padding: '1.25rem', borderBottom: '1px solid var(--color-border)' }}>
-          <h3>{isSoporteOutside ? '🛠️ Consola Soporte' : `🏢 ${auth.user?.empresa_nombre || 'Empresa'}`}</h3>
-          <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+          <h3 style={{ color: 'var(--primary)', fontFamily: 'var(--font-heading)' }}>
+            {isSoporteOutside ? '🛠️ Consola Soporte' : `Recadito • ${auth.user?.empresa_nombre || 'Local'}`}
+          </h3>
+          <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
             {auth.user?.nombre} ({auth.user?.rol})
           </div>
         </div>
 
-        <nav className="stack-md" style={{ padding: '1rem', flex: 1, overflowY: 'auto' }}>
+        <nav className="stack-md" style={{ padding: '1rem', flex: 1, overflowY: 'auto', gap: '0.5rem' }}>
           {isSoporteOutside ? (
             <>
               <button
                 className={`nav-tab ${activeTab === 'empresas' ? 'selected' : ''}`}
-                onClick={() => setActiveTab('empresas')}
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => {
+                  setActiveTab('empresas');
+                  setSidebarOpen(false);
+                }}
               >
                 🏢 Empresas
               </button>
               <button
                 className={`nav-tab ${activeTab === 'usuarios-soporte' ? 'selected' : ''}`}
-                onClick={() => setActiveTab('usuarios-soporte')}
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => {
+                  setActiveTab('usuarios-soporte');
+                  setSidebarOpen(false);
+                }}
               >
                 🛡️ Usuarios Soporte
               </button>
               <button
                 className={`nav-tab ${activeTab === 'almacenamiento' ? 'selected' : ''}`}
-                onClick={() => setActiveTab('almacenamiento')}
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => {
+                  setActiveTab('almacenamiento');
+                  setSidebarOpen(false);
+                }}
               >
                 💾 Almacenamiento y Backup
               </button>
               <button
                 className={`nav-tab ${activeTab === 'password' ? 'selected' : ''}`}
-                onClick={() => setActiveTab('password')}
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => {
+                  setActiveTab('password');
+                  setSidebarOpen(false);
+                }}
               >
                 🔑 Cambiar Contraseña
               </button>
@@ -96,8 +217,12 @@ export function App() {
               {projectModules.map((mod) => (
                 <button
                   key={mod.id}
-                  className={`nav-tab ${activeTab === mod.id ? 'selected' : ''}`}
-                  onClick={() => setActiveTab(mod.id)}
+                  className={`nav-tab ${currentTab === mod.id ? 'selected' : ''}`}
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    setActiveTab(mod.id);
+                    setSidebarOpen(false);
+                  }}
                 >
                   {mod.icon} {mod.label}
                 </button>
@@ -105,14 +230,22 @@ export function App() {
               {['DUENO', 'SOPORTE'].includes(effectiveRole) && (
                 <>
                   <button
-                    className={`nav-tab ${activeTab === 'personal' ? 'selected' : ''}`}
-                    onClick={() => setActiveTab('personal')}
+                    className={`nav-tab ${currentTab === 'personal' ? 'selected' : ''}`}
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setActiveTab('personal');
+                      setSidebarOpen(false);
+                    }}
                   >
                     👥 Personal
                   </button>
                   <button
-                    className={`nav-tab ${activeTab === 'auditoria' ? 'selected' : ''}`}
-                    onClick={() => setActiveTab('auditoria')}
+                    className={`nav-tab ${currentTab === 'auditoria' ? 'selected' : ''}`}
+                    style={{ justifyContent: 'flex-start' }}
+                    onClick={() => {
+                      setActiveTab('auditoria');
+                      setSidebarOpen(false);
+                    }}
                   >
                     📜 Auditoría Inmutable
                   </button>
@@ -124,25 +257,35 @@ export function App() {
 
         <div className="stack-md" style={{ padding: '1rem', borderTop: '1px solid var(--color-border)' }}>
           {auth.isSoporte && auth.isInCompany && (
-            <button type="button" className="touch-btn primary" onClick={handleExitCompanySoporte}>
+            <button type="button" className="btn btn-primary" onClick={handleExitCompanySoporte}>
               ← Salir de la empresa
             </button>
           )}
-          <button type="button" className="touch-btn danger" onClick={() => authStore.logout()}>
+          <button type="button" className="btn btn-danger" onClick={() => authStore.logout()}>
             Cerrar Sesión
           </button>
         </div>
       </aside>
 
       <main className="app-main">
+        <div className="hide-desktop mb-4">
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => setSidebarOpen(true)}>
+            ☰ Menú
+          </button>
+        </div>
         {isSoporteOutside ? (
           <SoporteConsoleView activeSection={activeTab} />
         ) : (
           <>
-            {activeTab === 'personal' && <CompanyUsersAndAuditView section="personal" />}
-            {activeTab === 'auditoria' && <CompanyUsersAndAuditView section="auditoria" />}
+            {currentTab === 'personal' && <CompanyUsersAndAuditView section="personal" />}
+            {currentTab === 'auditoria' && <CompanyUsersAndAuditView section="auditoria" />}
             {projectModules.map((mod) =>
-              activeTab === mod.id ? <mod.component key={mod.id} /> : null
+              currentTab === mod.id ? (
+                <mod.component
+                  key={mod.id}
+                  onNavigateToCatalog={() => setActiveTab('tienda-cliente')}
+                />
+              ) : null
             )}
           </>
         )}

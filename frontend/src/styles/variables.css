@@ -118,6 +118,11 @@
   --z-toast: 300;
   --z-tooltip: 400;
 
+  /* Degradés reutilizables de marca (Verde agua -> Naranja) */
+  --gradient-brand: linear-gradient(135deg, var(--secondary) 0%, var(--primary) 100%);
+  --gradient-brand-soft: linear-gradient(135deg, rgba(46, 196, 182, 0.14) 0%, rgba(255, 107, 53, 0.14) 100%);
+  --gradient-border-brand: linear-gradient(135deg, var(--secondary) 0%, var(--primary) 100%);
+
   /* Mapeo de Tokens del Core Blueprint */
   --color-bg: var(--bg-color);
   --color-surface: var(--surface);

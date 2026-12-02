@@ -1,5 +1,6 @@
 const { uuidv7 } = require('../../core/uuidv7');
-const { ValidationError, NotFoundError } = require('../../core/errors');
+const { hashPassword } = require('../../core/crypto');
+const { ValidationError, NotFoundError, ForbiddenError } = require('../../core/errors');
 const { recordAudit } = require('../audit/audit.module');
 const { syncProductAndStockConfig } = require('../products-stock/products-stock.module');
 
@@ -35,12 +36,20 @@ function hydrateOrder(db, pedido) {
     pago = null;
   }
 
+  let creadoPor = null;
+  if (pedido.creado_por_usuario_id) {
+    creadoPor = db
+      .prepare('SELECT id, nombre, rol FROM usuarios WHERE id = ?')
+      .get(pedido.creado_por_usuario_id);
+  }
+
   return {
     ...pedido,
     status: pedido.estado,
     total: Number(pedido.total),
     address: pedido.direccion,
     createdAt: pedido.creado_en,
+    creado_por: creadoPor || null,
     client: {
       id: pedido.cliente_id,
       name: pedido.cliente_nombre,
@@ -81,6 +90,7 @@ const ordersDeliveryModule = {
   permissions: {
     OPERAR_PEDIDOS: ['CLIENTE', 'OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
     GESTIONAR_PEDIDOS_Y_REPARTO: ['OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
+    VER_ENTREGAS_DELIVERY: ['DELIVERY', 'OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
   },
   init(db) {
     db.exec(`
@@ -89,6 +99,7 @@ const ordersDeliveryModule = {
         empresa_id TEXT NOT NULL REFERENCES empresas(id) ON DELETE RESTRICT,
         numero_pedido TEXT NOT NULL,
         cliente_id TEXT NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+        creado_por_usuario_id TEXT REFERENCES usuarios(id) ON DELETE SET NULL,
         repartidor_id TEXT REFERENCES usuarios(id) ON DELETE SET NULL,
         cliente_nombre TEXT NOT NULL,
         cliente_telefono TEXT NOT NULL,
@@ -124,6 +135,13 @@ const ordersDeliveryModule = {
       );
       CREATE INDEX IF NOT EXISTS idx_items_pedido_empresa ON items_pedido(empresa_id, pedido_id);
     `);
+
+    // Migración incremental segura para bases SQLite preexistentes
+    try {
+      db.exec('ALTER TABLE pedidos ADD COLUMN creado_por_usuario_id TEXT REFERENCES usuarios(id) ON DELETE SET NULL;');
+    } catch {
+      // La columna ya existe
+    }
   },
   routes: [
     {
@@ -154,8 +172,32 @@ const ordersDeliveryModule = {
     {
       method: 'GET',
       path: '/delivery',
-      permission: 'GESTIONAR_PEDIDOS_Y_REPARTO',
+      permission: 'VER_ENTREGAS_DELIVERY',
       handler: ({ db, actor }) => {
+        if (actor.rol === 'DELIVERY') {
+          const rows = db
+            .prepare(`
+              SELECT id, numero_pedido, estado, total, total_centavos, direccion, lat, lng, cliente_nombre, cliente_telefono, notas
+              FROM pedidos
+              WHERE empresa_id = ? AND repartidor_id = ? AND estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING')
+              ORDER BY creado_en DESC
+            `)
+            .all(actor.empresa_id, actor.id);
+
+          return {
+            status: 200,
+            data: {
+              items: rows.map((r) => ({
+                ...r,
+                total: Number(r.total),
+                address: r.direccion,
+              })),
+              total: rows.length,
+              punto_partida_local: getStoreStartingPoint(db, actor.empresa_id),
+            },
+          };
+        }
+
         const rows = db
           .prepare(`
             SELECT * FROM pedidos
@@ -186,6 +228,9 @@ const ordersDeliveryModule = {
         if (!pedido) {
           throw new NotFoundError('Pedido no encontrado.');
         }
+        if (actor.rol === 'CLIENTE' && pedido.cliente_id !== actor.id) {
+          throw new ForbiddenError('No tenés permisos para consultar pedidos de otro cliente.');
+        }
         return {
           status: 200,
           data: {
@@ -205,17 +250,72 @@ const ordersDeliveryModule = {
           throw new ValidationError('El pedido debe incluir al menos un ítem.');
         }
 
-        // Tomar nombre completo y teléfono de la cuenta del cliente de forma predeterminada y guardar si faltaba
-        const clienteNombre = String(
-          body.cliente_nombre || body.name || actor.nombre || ''
-        ).trim();
-        const clienteTelefono = String(
-          body.cliente_telefono || body.phone || actor.telefono || ''
-        ).trim();
-        const direccion = String(
-          body.direccion || body.address || actor.direccion || ''
-        ).trim();
-        const comprobanteUrl = body.comprobante_url || body.receiptUrl || null;
+        const now = new Date().toISOString();
+        let targetClientId = actor.id;
+        let clienteNombre = String(body.cliente_nombre || body.name || actor.nombre || '').trim();
+        let clienteTelefono = String(body.cliente_telefono || body.phone || actor.telefono || '').trim();
+        let direccion = String(body.direccion || body.address || actor.direccion || '').trim();
+        const isStaffOrder = actor.rol !== 'CLIENTE';
+
+        if (isStaffOrder) {
+          if (body.cliente_id) {
+            const clientRow = db
+              .prepare('SELECT * FROM usuarios WHERE id = ? AND empresa_id = ?')
+              .get(String(body.cliente_id).trim(), actor.empresa_id);
+            if (!clientRow) {
+              throw new NotFoundError('El cliente seleccionado no pertenece a esta empresa.');
+            }
+            targetClientId = clientRow.id;
+            clienteNombre = String(body.cliente_nombre || body.name || clientRow.nombre || '').trim();
+            clienteTelefono = String(body.cliente_telefono || body.phone || clientRow.telefono || '').trim();
+            direccion = String(body.direccion || body.address || clientRow.direccion || '').trim();
+          } else if (body.nuevo_cliente && typeof body.nuevo_cliente === 'object') {
+            const nc = body.nuevo_cliente;
+            const ncNombre = String(nc.nombre || '').trim();
+            const ncTel = String(nc.telefono || '').trim();
+            const ncDir = String(nc.direccion || body.direccion || body.address || '').trim();
+            if (!ncNombre || !ncTel || !ncDir) {
+              throw new ValidationError('Para crear un cliente en el pedido, nombre, teléfono y dirección son obligatorios.');
+            }
+            const ncId = uuidv7();
+            const ncEmail = nc.email
+              ? String(nc.email).trim().toLowerCase()
+              : `cliente.${ncId.slice(-8)}@recadito.local`;
+            const ncUsername = nc.email ? ncEmail : `cli_${ncId.slice(-8)}`;
+            const ncPass = String(nc.password || ncTel || '1234');
+
+            db.prepare(`
+              INSERT INTO usuarios
+                (id, empresa_id, nombre, username, email, telefono, direccion, password_hash, rol, activo, creado_en, actualizado_en)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CLIENTE', 1, ?, ?)
+            `).run(
+              ncId,
+              actor.empresa_id,
+              ncNombre,
+              ncUsername,
+              ncEmail,
+              ncTel,
+              ncDir,
+              hashPassword(ncPass),
+              now,
+              now
+            );
+
+            targetClientId = ncId;
+            clienteNombre = ncNombre;
+            clienteTelefono = ncTel;
+            direccion = ncDir;
+          }
+        } else {
+          // Autocompletado y guardado automático de datos en cuenta del cliente
+          if (!actor.telefono || actor.telefono !== clienteTelefono || actor.nombre !== clienteNombre) {
+            db.prepare(`
+              UPDATE usuarios
+              SET nombre = ?, telefono = ?, direccion = COALESCE(?, direccion), actualizado_en = ?
+              WHERE id = ?
+            `).run(clienteNombre, clienteTelefono, direccion || null, now, actor.id);
+          }
+        }
 
         if (!clienteNombre || !clienteTelefono || !direccion) {
           throw new ValidationError(
@@ -223,15 +323,7 @@ const ordersDeliveryModule = {
           );
         }
 
-        const now = new Date().toISOString();
-        if (!actor.telefono || actor.telefono !== clienteTelefono || actor.nombre !== clienteNombre) {
-          db.prepare(`
-            UPDATE usuarios
-            SET nombre = ?, telefono = ?, direccion = COALESCE(?, direccion), actualizado_en = ?
-            WHERE id = ?
-          `).run(clienteNombre, clienteTelefono, direccion, now, actor.id);
-        }
-
+        const comprobanteUrl = body.comprobante_url || body.receiptUrl || null;
         let totalCentavos = 0;
         const resolvedItems = [];
 
@@ -273,12 +365,13 @@ const ordersDeliveryModule = {
         try {
           db.prepare(`
             INSERT INTO pedidos
-              (id, empresa_id, numero_pedido, cliente_id, repartidor_id, cliente_nombre, cliente_telefono, estado, estado_pago, total, total_centavos, direccion, lat, lng, notas, comprobante_url, creado_en, actualizado_en)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              (id, empresa_id, numero_pedido, cliente_id, creado_por_usuario_id, repartidor_id, cliente_nombre, cliente_telefono, estado, estado_pago, total, total_centavos, direccion, lat, lng, notas, comprobante_url, creado_en, actualizado_en)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 'PENDING', ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             pedidoId,
             actor.empresa_id,
             numeroPedido,
+            targetClientId,
             actor.id,
             body.repartidor_id || null,
             clienteNombre,
@@ -316,7 +409,6 @@ const ordersDeliveryModule = {
             );
           }
 
-          // Registrar pago inicial en tabla pagos
           try {
             db.prepare(`
               INSERT INTO pagos
@@ -333,7 +425,7 @@ const ordersDeliveryModule = {
               now
             );
           } catch {
-            // Ignorar si módulo pagos aún no fue invocado
+            // Ignorar si tabla pagos no inicializada
           }
 
           recordAudit(db, {
@@ -341,11 +433,14 @@ const ordersDeliveryModule = {
             usuarioId: actor.id,
             rolUsuario: actor.rol,
             modulo: 'ORDERS_DELIVERY',
-            accion: 'CREAR_PEDIDO',
+            accion: isStaffOrder ? 'CREAR_PEDIDO_PERSONAL' : 'CREAR_PEDIDO',
             entidadAfectada: 'pedidos',
             entidadId: pedidoId,
             detalle: {
               numero_pedido: numeroPedido,
+              cliente_id: targetClientId,
+              creado_por_usuario_id: actor.id,
+              creado_por_nombre: actor.nombre,
               total_centavos: totalCentavos,
               items_count: resolvedItems.length,
             },
@@ -394,6 +489,21 @@ function updateOrderHandler({ db, actor, params, body }) {
     throw new NotFoundError('Pedido no encontrado en la empresa activa.');
   }
 
+  if (actor.rol === 'CLIENTE') {
+    if (pedido.cliente_id !== actor.id) {
+      throw new ForbiddenError('No podés modificar pedidos de otro cliente.');
+    }
+    if (
+      body.estado ||
+      body.status ||
+      body.estado_pago ||
+      body.paymentStatus ||
+      body.repartidor_id !== undefined
+    ) {
+      throw new ForbiddenError('Solo el personal puede cambiar estados o asignar repartidores.');
+    }
+  }
+
   const items = db
     .prepare('SELECT * FROM items_pedido WHERE pedido_id = ? AND empresa_id = ?')
     .all(pedido.id, actor.empresa_id);
@@ -408,13 +518,12 @@ function updateOrderHandler({ db, actor, params, body }) {
     ? String(rawOrderStatus).trim().toUpperCase()
     : pedido.estado;
 
-  // Confirmar pago antes de preparación promueve PENDING -> CONFIRMED
   if (nextEstadoPago === 'APPROVED' && pedido.estado === 'PENDING' && !rawOrderStatus) {
     nextEstado = 'CONFIRMED';
   }
 
   const nextRepartidorId =
-    body.repartidor_id !== undefined ? body.repartidor_id : pedido.repartidor_id;
+    body.repartidor_id !== undefined ? body.repartidor_id || null : pedido.repartidor_id;
   const nextComprobante =
     body.comprobante_url || body.receiptUrl || pedido.comprobante_url;
 

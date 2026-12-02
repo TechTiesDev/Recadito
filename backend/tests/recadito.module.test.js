@@ -60,6 +60,7 @@ test('Recadito Modular Backend (5 Módulos Desacoplados): Products/Stock, Orders
       'auth',
       'audit',
       'storage',
+      'clients',
       'products-stock',
       'orders-delivery',
       'payments',
@@ -271,5 +272,175 @@ test('Recadito Modular Backend (5 Módulos Desacoplados): Products/Stock, Orders
     });
     assert.equal(notifRes.status, 201);
     assert.equal(notifRes.json.data.sent, true);
+  });
+
+  await t.test('7. F1 (Autoregistro Cliente + aislamiento), F2 (Pedido por personal + auditoría) y F4 (Rol DELIVERY restringido en backend)', async () => {
+    // F1: Autoregistro público de 2 clientes en Empresa A
+    const regC1 = await requestJson(app, 'POST', '/api/v1/clientes/registro', {
+      body: {
+        empresa_id: empresaIdA,
+        nombre: 'Camila Cliente',
+        email: 'camila@cliente.com',
+        telefono: '+549351111222',
+        direccion: 'Sarmiento 250, Balnearia',
+        password: 'clave123',
+      },
+    });
+    assert.equal(regC1.status, 201);
+    assert.equal(regC1.json.data.usuario.rol, 'CLIENTE');
+    const tokenC1 = regC1.json.data.access_token;
+    const client1Id = regC1.json.data.usuario.id;
+
+    const regC2 = await requestJson(app, 'POST', '/api/v1/clientes/registro', {
+      body: {
+        empresa_id: empresaIdA,
+        nombre: 'Lucas Otro',
+        email: 'lucas@cliente.com',
+        telefono: '+549351333444',
+        direccion: 'Mitre 800, Balnearia',
+        password: 'clave123',
+      },
+    });
+    assert.equal(regC2.status, 201);
+    const tokenC2 = regC2.json.data.access_token;
+
+    // Cliente 1 crea su pedido
+    const orderC1 = await requestJson(app, 'POST', '/api/v1/pedidos', {
+      token: tokenC1,
+      body: {
+        address: 'Sarmiento 250, Balnearia',
+        lat: -31.0155,
+        lng: -62.6645,
+        items: [{ productId: prodAlfajorId, quantity: 1 }],
+      },
+    });
+    assert.equal(orderC1.status, 201);
+    const orderC1Id = orderC1.json.data.id;
+
+    // Cliente 2 NO puede ver ni modificar el pedido de Cliente 1 (403 Forbidden)
+    const c2ReadC1 = await requestJson(app, 'GET', `/api/v1/pedidos/${orderC1Id}`, {
+      token: tokenC2,
+    });
+    assert.equal(c2ReadC1.status, 403);
+
+    const c2List = await requestJson(app, 'GET', '/api/v1/pedidos', { token: tokenC2 });
+    assert.equal(c2List.status, 200);
+    assert.equal(c2List.json.data.total, 0);
+
+    // F2: Personal (Dueño) crea pedido en nombre de Cliente 1 y se registra creado_por_usuario_id + auditoría
+    const staffOrder = await requestJson(app, 'POST', '/api/v1/pedidos', {
+      token: tokenDuenoA,
+      body: {
+        cliente_id: client1Id,
+        lat: -31.017,
+        lng: -62.666,
+        items: [{ productId: prodJugoId, quantity: 2 }],
+      },
+    });
+    assert.equal(staffOrder.status, 201);
+    const staffOrderId = staffOrder.json.data.id;
+    assert.equal(staffOrder.json.data.pedido.cliente_id, client1Id);
+    assert.equal(staffOrder.json.data.pedido.creado_por.nombre, 'Yamila Admin');
+
+    const auditRes = await requestJson(app, 'GET', '/api/v1/auditoria?accion=CREAR_PEDIDO_PERSONAL', {
+      token: tokenDuenoA,
+    });
+    assert.equal(auditRes.status, 200);
+    assert.ok(auditRes.json.data.total >= 1);
+
+    // F4: Crear 2 repartidores DELIVERY y asignar `staffOrderId` solo al Repartidor 1
+    const del1Res = await requestJson(app, 'POST', '/api/v1/auth/usuarios', {
+      token: tokenDuenoA,
+      body: {
+        nombre: 'Repartidor Uno',
+        username: 'delivery1@recadito.com',
+        email: 'delivery1@recadito.com',
+        password: 'del123',
+        rol: 'DELIVERY',
+      },
+    });
+    assert.equal(del1Res.status, 201);
+    const del1Id = del1Res.json.data.usuario.id;
+
+    const del2Res = await requestJson(app, 'POST', '/api/v1/auth/usuarios', {
+      token: tokenDuenoA,
+      body: {
+        nombre: 'Repartidor Dos',
+        username: 'delivery2@recadito.com',
+        email: 'delivery2@recadito.com',
+        password: 'del123',
+        rol: 'DELIVERY',
+      },
+    });
+    assert.equal(del2Res.status, 201);
+
+    // Confirmar pedido y asignarlo a Repartidor Uno
+    const assignRes = await requestJson(app, 'PATCH', `/api/v1/pedidos/${staffOrderId}/estado`, {
+      token: tokenDuenoA,
+      body: { estado: 'DELIVERING', repartidor_id: del1Id },
+    });
+    assert.equal(assignRes.status, 200);
+
+    const loginDel1 = await requestJson(app, 'POST', '/api/v1/auth/login', {
+      body: { identifier: 'delivery1@recadito.com', password: 'del123' },
+    });
+    const tokenDel1 = loginDel1.json.data.access_token;
+
+    const loginDel2 = await requestJson(app, 'POST', '/api/v1/auth/login', {
+      body: { identifier: 'delivery2@recadito.com', password: 'del123' },
+    });
+    const tokenDel2 = loginDel2.json.data.access_token;
+
+    // Repartidor 1 ve solo su pedido asignado con el monto y el punto de partida del local
+    const del1List = await requestJson(app, 'GET', '/api/v1/pedidos/delivery', { token: tokenDel1 });
+    assert.equal(del1List.status, 200);
+    assert.equal(del1List.json.data.total, 1);
+    assert.equal(del1List.json.data.items[0].id, staffOrderId);
+    assert.equal(del1List.json.data.items[0].total, 4000);
+    assert.equal(del1List.json.data.punto_partida_local.lat, -31.0145);
+
+    // Repartidor 2 ve 0 pedidos asignados
+    const del2List = await requestJson(app, 'GET', '/api/v1/pedidos/delivery', { token: tokenDel2 });
+    assert.equal(del2List.status, 200);
+    assert.equal(del2List.json.data.total, 0);
+
+    // Intentos de acceso no autorizado del rol DELIVERY -> todos deben devolver 403 Forbidden
+    const forbiddenEndpoints = [
+      ['GET', '/api/v1/productos'],
+      ['GET', '/api/v1/pedidos'],
+      ['GET', `/api/v1/pedidos/${staffOrderId}`],
+      ['POST', '/api/v1/pedidos'],
+      ['GET', '/api/v1/pagos'],
+      ['GET', '/api/v1/recompensas/tasks'],
+      ['GET', '/api/v1/operaciones/dashboard/stats'],
+      ['GET', '/api/v1/operaciones/analytics'],
+      ['GET', '/api/v1/operaciones/staff'],
+      ['GET', '/api/v1/clientes'],
+      ['GET', '/api/v1/auth/usuarios'],
+      ['GET', '/api/v1/auditoria'],
+    ];
+    for (const [m, p] of forbiddenEndpoints) {
+      const r = await requestJson(app, m, p, { token: tokenDel1, body: {} });
+      assert.equal(r.status, 403, `Se esperaba 403 para DELIVERY en ${m} ${p}, obtuvo ${r.status}`);
+    }
+
+    // C2: Personal consulta /operaciones/staff y verifica clientes_con_compras (solo Cliente 1 tiene compra confirmada; Cliente 2 tiene 0 y cancelados excluidos)
+    const staffInfoRes = await requestJson(app, 'GET', '/api/v1/operaciones/staff', {
+      token: tokenDuenoA,
+    });
+    assert.equal(staffInfoRes.status, 200);
+    assert.equal(staffInfoRes.json.data.clientes_con_compras, 1);
+
+    // Cancelar el pedido de Cliente 1 hace que deje de contar como compra
+    const cancelRes = await requestJson(app, 'PATCH', `/api/v1/pedidos/${staffOrderId}/estado`, {
+      token: tokenDuenoA,
+      body: { estado: 'CANCELLED' },
+    });
+    assert.equal(cancelRes.status, 200);
+
+    const staffAfterCancel = await requestJson(app, 'GET', '/api/v1/operaciones/staff', {
+      token: tokenDuenoA,
+    });
+    assert.equal(staffAfterCancel.json.data.clientes_con_compras, 0);
   });
 });

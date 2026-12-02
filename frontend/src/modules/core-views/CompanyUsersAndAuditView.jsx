@@ -3,6 +3,7 @@ import { apiRequest } from '../../core/api';
 
 export function CompanyUsersAndAuditView({ section = 'personal' }) {
   const [users, setUsers] = useState([]);
+  const [clientesConCompras, setClientesConCompras] = useState(0);
   const [audits, setAudits] = useState([]);
   const [form, setForm] = useState({ nombre: '', username: '', password: '', rol: 'OPERADOR' });
   const [msg, setMsg] = useState(null);
@@ -10,8 +11,12 @@ export function CompanyUsersAndAuditView({ section = 'personal' }) {
   async function loadData() {
     try {
       if (section === 'personal') {
-        const res = await apiRequest('/auth/usuarios');
-        setUsers(res.items || []);
+        const [usersRes, staffRes] = await Promise.all([
+          apiRequest('/auth/usuarios'),
+          apiRequest('/operaciones/staff').catch(() => ({ clientes_con_compras: 0 })),
+        ]);
+        setUsers(usersRes.items || []);
+        setClientesConCompras(Number(staffRes.clientes_con_compras || 0));
       } else {
         const res = await apiRequest('/auditoria');
         setAudits(res.items || []);
@@ -41,7 +46,16 @@ export function CompanyUsersAndAuditView({ section = 'personal' }) {
       {msg && <div className="card">{msg}</div>}
       {section === 'personal' ? (
         <div className="stack-md">
-          <h2>Personal de la Empresa</h2>
+          <div className="flex-between">
+            <h2>Personal de la Empresa</h2>
+            <div className="card" style={{ padding: '0.65rem 1rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div>
+                <div className="text-xs font-bold text-secondary">CLIENTES CON COMPRAS</div>
+                <strong style={{ fontSize: '1.35rem', color: 'var(--primary)' }}>{clientesConCompras}</strong>
+              </div>
+              <span className="badge badge-success">Compras confirmadas</span>
+            </div>
+          </div>
           <form onSubmit={handleCreateUser} className="card grid-cards">
             <input
               className="input-field"
@@ -72,6 +86,7 @@ export function CompanyUsersAndAuditView({ section = 'personal' }) {
             >
               <option value="OPERADOR">OPERADOR</option>
               <option value="SUPERVISOR">SUPERVISOR</option>
+              <option value="DELIVERY">DELIVERY (Repartidor)</option>
               <option value="DUENO">DUENO</option>
             </select>
             <button type="submit" className="touch-btn primary">

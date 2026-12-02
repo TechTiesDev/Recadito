@@ -10,8 +10,10 @@ const { ordersDeliveryModule } = require('./modules/orders-delivery/orders-deliv
 const { paymentsModule } = require('./modules/payments/payments.module');
 const { rewardsModule } = require('./modules/rewards/rewards.module');
 const { operationsModule } = require('./modules/operations/operations.module');
+const { clientsModule } = require('./modules/clients/clients.module');
 
 const RECADITO_MODULES = [
+  clientsModule,
   productsStockModule,
   ordersDeliveryModule,
   paymentsModule,

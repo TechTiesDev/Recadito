@@ -9,7 +9,7 @@ const {
 } = require('../../core/errors');
 const { recordAudit } = require('../audit/audit.module');
 
-const ALLOWED_TENANT_ROLES = ['DUENO', 'SUPERVISOR', 'OPERADOR', 'CLIENTE'];
+const ALLOWED_TENANT_ROLES = ['DUENO', 'SUPERVISOR', 'OPERADOR', 'DELIVERY', 'CLIENTE'];
 
 function sanitizeUser(u, empresaNombre = null) {
   return {
@@ -20,6 +20,7 @@ function sanitizeUser(u, empresaNombre = null) {
     username: u.username,
     email: u.email,
     telefono: u.telefono,
+    direccion: u.direccion || null,
     rol: u.rol,
     activo: Boolean(u.activo),
     creado_en: u.creado_en,

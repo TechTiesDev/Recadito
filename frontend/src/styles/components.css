@@ -5,6 +5,7 @@
     opacity: 0;
     transform: translateY(8px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -70,12 +71,17 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  padding: 0 var(--space-5);
+  padding: 0.55rem 1rem;
   min-height: var(--touch-target-min);
+  max-width: 100%;
   border-radius: var(--radius-md);
   font-family: var(--font-heading);
   font-weight: 600;
   font-size: var(--font-size-base);
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  word-break: break-word;
   border: 1.5px solid var(--color-border);
   background-color: var(--surface);
   color: var(--text-primary);
@@ -96,9 +102,9 @@
 }
 
 .btn-sm {
-  min-height: var(--btn-height-sm);
-  height: var(--btn-height-sm);
-  padding: 0 var(--space-4);
+  min-height: 40px;
+  height: auto;
+  padding: 0.45rem 0.85rem;
   font-size: var(--font-size-sm);
 }
 
@@ -149,6 +155,7 @@
   color: var(--primary);
   border-color: var(--primary);
 }
+
 .btn-outline:hover:not(:disabled) {
   background-color: var(--primary);
   color: var(--text-inverse);
@@ -211,13 +218,53 @@ textarea.input-field {
 /* ── CARDS ───────────────────────────────────────────────────────────── */
 
 .card {
-  background-color: var(--surface);
-  border: 1px solid var(--color-border);
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--gradient-border-brand) border-box;
+  border: 2px solid transparent;
   border-radius: var(--radius-lg);
   padding: var(--space-6);
+  min-width: 0;
+  max-width: 100%;
   box-shadow: var(--shadow-sm);
   transition: transform var(--transition-normal), box-shadow var(--transition-normal);
   animation: uiFadeSlideUp 0.35s var(--ease-out-quart) both;
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+  }
+  .modal {
+    padding: var(--space-5);
+    border-radius: var(--radius-md);
+  }
+}
+
+@media (min-width: 769px) {
+  .login-card {
+    padding: 1.25rem 1.5rem;
+  }
+  .login-card .mb-6 {
+    margin-bottom: 0.75rem;
+  }
+  .login-card .stack-md {
+    gap: 0.65rem;
+  }
+  .login-card .input-label {
+    margin-bottom: 0.25rem;
+    font-size: 0.82rem;
+  }
+  .login-card .input-base {
+    min-height: 40px;
+    height: 40px;
+  }
+  .login-card .btn,
+  .login-card .nav-tab {
+    min-height: 40px;
+    padding: 0.35rem 0.75rem;
+  }
 }
 
 .card:hover {
@@ -227,6 +274,7 @@ textarea.input-field {
 .card-interactive {
   cursor: pointer;
 }
+
 .card-interactive:hover {
   transform: translateY(-4px);
   box-shadow: var(--shadow-md);
@@ -257,39 +305,82 @@ textarea.input-field {
   border: 1px solid var(--color-border);
 }
 
-.badge-order-pending    { background-color: var(--badge-pending-bg);    color: var(--badge-pending-color); }
-.badge-order-confirmed  { background-color: var(--badge-confirmed-bg);  color: var(--badge-confirmed-color); }
-.badge-order-preparing  { background-color: var(--badge-preparing-bg);  color: var(--badge-preparing-color); }
-.badge-order-delivering { background-color: var(--badge-delivering-bg); color: var(--badge-delivering-color); }
-.badge-order-delivered  { background-color: var(--badge-delivered-bg);  color: var(--badge-delivered-color); }
-.badge-order-cancelled  { background-color: var(--badge-cancelled-bg);  color: var(--badge-cancelled-color); }
+.badge-order-pending {
+  background-color: var(--badge-pending-bg);
+  color: var(--badge-pending-color);
+}
 
-.badge-success  { background-color: var(--success-bg);  color: var(--success); }
-.badge-warning  { background-color: var(--warning-bg);  color: var(--accent-dark); }
-.badge-error    { background-color: var(--error-bg);    color: var(--error); }
-.badge-info     { background-color: var(--info-bg);     color: var(--info); }
+.badge-order-confirmed {
+  background-color: var(--badge-confirmed-bg);
+  color: var(--badge-confirmed-color);
+}
+
+.badge-order-preparing {
+  background-color: var(--badge-preparing-bg);
+  color: var(--badge-preparing-color);
+}
+
+.badge-order-delivering {
+  background-color: var(--badge-delivering-bg);
+  color: var(--badge-delivering-color);
+}
+
+.badge-order-delivered {
+  background-color: var(--badge-delivered-bg);
+  color: var(--badge-delivered-color);
+}
+
+.badge-order-cancelled {
+  background-color: var(--badge-cancelled-bg);
+  color: var(--badge-cancelled-color);
+}
+
+.badge-success {
+  background-color: var(--success-bg);
+  color: var(--success);
+}
+
+.badge-warning {
+  background-color: var(--warning-bg);
+  color: var(--accent-dark);
+}
+
+.badge-error {
+  background-color: var(--error-bg);
+  color: var(--error);
+}
+
+.badge-info {
+  background-color: var(--info-bg);
+  color: var(--info);
+}
 
 /* ── MODALES Y TABLAS ────────────────────────────────────────────────── */
 
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow-y: auto;
   z-index: var(--z-modal);
   padding: var(--space-4);
 }
 
 .modal {
-  background-color: var(--surface);
+  background:
+    linear-gradient(var(--surface), var(--surface)) padding-box,
+    var(--gradient-border-brand) border-box;
+  border: 2px solid transparent;
   border-radius: var(--radius-lg);
-  padding: var(--space-8);
+  padding: var(--space-6);
+  margin: auto;
   width: 100%;
   max-width: 560px;
-  max-height: 90vh;
+  max-height: calc(100dvh - 2rem);
   overflow-y: auto;
   box-shadow: var(--shadow-xl);
 }
@@ -343,5 +434,7 @@ textarea.input-field {
 }
 
 @keyframes spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
