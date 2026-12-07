@@ -23,6 +23,7 @@ const config = {
   storageQuotaMb: Number(process.env.STORAGE_QUOTA_MB || 1024),
   initialSoporteEmail: (process.env.INITIAL_SOPORTE_EMAIL || 'soporte@modular.local').trim().toLowerCase(),
   initialSoportePassword: process.env.INITIAL_SOPORTE_PASSWORD || 'SoporteSeguridad2026!',
+  analyticsAnonSalt: process.env.ANALYTICS_ANON_SALT || 'modular-analytics-anon-salt-2026-change-in-prod',
 };
 
 module.exports = { config };

@@ -125,6 +125,20 @@ function createModularApp({ db = getDb(), extraModules = [] } = {}) {
       });
 
       const status = result?.status || 200;
+      if (result?.rawBody !== undefined) {
+        const rawHeaders = {
+          'Content-Type': result.contentType || 'application/octet-stream',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Request-Id, Cache-Control, Pragma, Expires',
+          'Access-Control-Expose-Headers': 'Content-Disposition',
+          'X-Request-Id': requestId,
+          ...(result.headers || {}),
+        };
+        res.writeHead(status, rawHeaders);
+        return res.end(result.rawBody);
+      }
+
       const data = result?.data !== undefined ? result.data : result;
 
       return sendJson(res, status, { ok: true, data, request_id: requestId }, requestId);

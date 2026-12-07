@@ -20,6 +20,8 @@ export function LoginAndRegisterView() {
   const [clienteDireccion, setClienteDireccion] = useState('');
   const [clienteEmail, setClienteEmail] = useState('');
   const [clientePassword, setClientePassword] = useState('');
+  const [clienteLocalidad, setClienteLocalidad] = useState('');
+  const [clienteRangoEtario, setClienteRangoEtario] = useState('S/D');
 
   // Registro Empresa
   const [nombreEmpresa, setNombreEmpresa] = useState('');
@@ -78,6 +80,8 @@ export function LoginAndRegisterView() {
           direccion: clienteDireccion,
           email: clienteEmail,
           password: clientePassword,
+          localidad: clienteLocalidad || undefined,
+          rango_etario: clienteRangoEtario || 'S/D',
         },
       });
       authStore.setSession({
@@ -282,6 +286,33 @@ export function LoginAndRegisterView() {
                 onChange={(e) => setClienteDireccion(e.target.value)}
                 placeholder="Ej. Av. Belgrano 250"
               />
+            </div>
+            <div className="grid-cards" style={{ gap: '0.5rem' }}>
+              <div>
+                <label className="input-label">Localidad (Opcional)</label>
+                <input
+                  className="input-base"
+                  type="text"
+                  value={clienteLocalidad}
+                  onChange={(e) => setClienteLocalidad(e.target.value)}
+                  placeholder="Ej. Balnearia"
+                />
+              </div>
+              <div>
+                <label className="input-label">Rango Etario (Opcional)</label>
+                <select
+                  className="input-base"
+                  value={clienteRangoEtario}
+                  onChange={(e) => setClienteRangoEtario(e.target.value)}
+                >
+                  <option value="S/D">Prefiero no decir</option>
+                  <option value="18-25">18-25</option>
+                  <option value="26-35">26-35</option>
+                  <option value="36-50">36-50</option>
+                  <option value="51-65">51-65</option>
+                  <option value="65+">65+</option>
+                </select>
+              </div>
             </div>
             <div>
               <label className="input-label">Email *</label>

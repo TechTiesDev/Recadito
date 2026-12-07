@@ -70,11 +70,18 @@ const clientsModule = {
 
         const id = uuidv7();
         const now = new Date().toISOString();
+        const metadataJson = JSON.stringify({
+          provincia: body.provincia ? String(body.provincia).trim() : 'S/D',
+          localidad: body.localidad ? String(body.localidad).trim() : 'S/D',
+          codigo_postal: body.codigo_postal ? String(body.codigo_postal).trim() : '',
+          rango_etario: body.rango_etario ? String(body.rango_etario).trim() : 'S/D',
+          genero: body.genero ? String(body.genero).trim() : 'S/D',
+        });
 
         db.prepare(`
           INSERT INTO usuarios
-            (id, empresa_id, nombre, username, email, telefono, direccion, password_hash, rol, activo, creado_en, actualizado_en)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'CLIENTE', 1, ?, ?)
+            (id, empresa_id, nombre, username, email, telefono, direccion, metadata_json, password_hash, rol, activo, creado_en, actualizado_en)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'CLIENTE', 1, ?, ?)
         `).run(
           id,
           empresa.id,
@@ -83,6 +90,7 @@ const clientsModule = {
           email,
           telefono,
           direccion,
+          metadataJson,
           hashPassword(password),
           now,
           now

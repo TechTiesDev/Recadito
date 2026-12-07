@@ -11,6 +11,7 @@ const { paymentsModule } = require('./modules/payments/payments.module');
 const { rewardsModule } = require('./modules/rewards/rewards.module');
 const { operationsModule } = require('./modules/operations/operations.module');
 const { clientsModule } = require('./modules/clients/clients.module');
+const { createRecaditoAnalyticsModule } = require('./modules/analytics-export/recadito-analytics.provider');
 
 const RECADITO_MODULES = [
   clientsModule,
@@ -19,6 +20,7 @@ const RECADITO_MODULES = [
   paymentsModule,
   rewardsModule,
   operationsModule,
+  createRecaditoAnalyticsModule(),
 ];
 
 const MIME_TYPES = {

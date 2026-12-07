@@ -20,6 +20,15 @@ export function SoporteConsoleView({ activeSection = 'empresas' }) {
   const [newSoporte, setNewSoporte] = useState({ nombre: '', email: '', password: '' });
   const [pwdForm, setPwdForm] = useState({ current_password: '', new_password: '' });
 
+  // Analítica Demográfica Anonimizada (SOPORTE)
+  const [analyticsFilters, setAnalyticsFilters] = useState({
+    desde: '',
+    hasta: '',
+    empresa_id: '',
+  });
+  const [analyticsPreview, setAnalyticsPreview] = useState(null);
+  const [downloadingType, setDownloadingType] = useState(null);
+
   async function loadAll() {
     try {
       const [empRes, sopRes, stRes] = await Promise.all([
@@ -109,6 +118,61 @@ export function SoporteConsoleView({ activeSection = 'empresas' }) {
       loadAll();
     } catch (err) {
       setFeedback({ type: 'error', text: err.message });
+    }
+  }
+
+  function buildAnalyticsQuery(extra = {}) {
+    const params = new URLSearchParams();
+    if (analyticsFilters.desde) params.set('desde', analyticsFilters.desde);
+    if (analyticsFilters.hasta) params.set('hasta', analyticsFilters.hasta);
+    if (analyticsFilters.empresa_id) params.set('empresa_id', analyticsFilters.empresa_id);
+    Object.entries(extra).forEach(([k, v]) => {
+      if (v) params.set(k, v);
+    });
+    return params.toString();
+  }
+
+  async function handlePreviewAnalytics() {
+    try {
+      const qs = buildAnalyticsQuery();
+      const res = await apiRequest(`/sistema/analytics/preview${qs ? `?${qs}` : ''}`);
+      setAnalyticsPreview(res);
+      setFeedback(null);
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    }
+  }
+
+  async function handleDownloadAnalytics(tipo) {
+    setDownloadingType(tipo);
+    try {
+      const token = authStore.getState().accessToken;
+      const qs = buildAnalyticsQuery({ tipo });
+      const res = await fetch(`/api/v1/sistema/analytics/export?${qs}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        throw new Error(errJson?.error?.message || 'No se pudo exportar el paquete analítico.');
+      }
+      const blob = await res.blob();
+      const disp = res.headers.get('Content-Disposition') || '';
+      const match = /filename="([^"]+)"/.exec(disp);
+      const filename = match ? match[1] : `recadito_analytics_${tipo}.${tipo === 'zip' ? 'zip' : 'csv'}`;
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setFeedback({ type: 'ok', text: `Descarga generada y auditada (${filename}).` });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    } finally {
+      setDownloadingType(null);
     }
   }
 
@@ -288,6 +352,106 @@ export function SoporteConsoleView({ activeSection = 'empresas' }) {
               🗑️ Vaciar Almacenamiento
             </button>
           </div>
+        </div>
+      )}
+
+      {activeSection === 'analitica-demografica' && (
+        <div className="stack-md">
+          <div className="card stack-md">
+            <h2>📊 Analítica Demográfica Anonimizada (SOPORTE)</h2>
+            <p className="text-sm text-secondary">
+              Exportación 100% libre de PII (HMAC-SHA256 + redondeo geográfico a 2 decimales) para análisis en Python / IA.
+            </p>
+
+            <div className="grid-cards">
+              <div>
+                <label className="input-label">Fecha Desde</label>
+                <input
+                  type="date"
+                  className="input-field"
+                  value={analyticsFilters.desde}
+                  onChange={(e) => setAnalyticsFilters({ ...analyticsFilters, desde: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="input-label">Fecha Hasta</label>
+                <input
+                  type="date"
+                  className="input-field"
+                  value={analyticsFilters.hasta}
+                  onChange={(e) => setAnalyticsFilters({ ...analyticsFilters, hasta: e.target.value })}
+                />
+              </div>
+              <div>
+                <label className="input-label">Empresa</label>
+                <select
+                  className="input-field"
+                  value={analyticsFilters.empresa_id}
+                  onChange={(e) => setAnalyticsFilters({ ...analyticsFilters, empresa_id: e.target.value })}
+                >
+                  <option value="">Todas las empresas</option>
+                  {empresas.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-outline" onClick={handlePreviewAnalytics}>
+                🔍 Previsualizar Cobertura
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={downloadingType !== null}
+                onClick={() => handleDownloadAnalytics('zip')}
+              >
+                {downloadingType === 'zip' ? 'Generando ZIP...' : '📊 Descargar Paquete Anonimizado (.zip)'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={downloadingType !== null}
+                onClick={() => handleDownloadAnalytics('resumen')}
+              >
+                📄 Solo Resumen (.csv)
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={downloadingType !== null}
+                onClick={() => handleDownloadAnalytics('detalle')}
+              >
+                📄 Solo Detalle (.csv)
+              </button>
+            </div>
+          </div>
+
+          {analyticsPreview && (
+            <div className="grid-cards">
+              <div className="card">
+                <div className="text-xs font-bold text-secondary">EMPRESAS INCLUIDAS</div>
+                <strong className="text-2xl">{analyticsPreview.total_empresas}</strong>
+              </div>
+              <div className="card">
+                <div className="text-xs font-bold text-secondary">TRANSACCIONES</div>
+                <strong className="text-2xl">{analyticsPreview.total_filas}</strong>
+              </div>
+              <div className="card">
+                <div className="text-xs font-bold text-secondary">COBERTURA LOCALIDAD</div>
+                <strong className="text-2xl text-success">{analyticsPreview.cobertura_localidad_pct}%</strong>
+              </div>
+              <div className="card">
+                <div className="text-xs font-bold text-secondary">MONTO ESTIMADO</div>
+                <strong className="text-2xl" style={{ color: 'var(--primary)' }}>
+                  ${Number(analyticsPreview.monto_total_estimado || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })}
+                </strong>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

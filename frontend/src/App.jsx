@@ -202,6 +202,16 @@ export function App() {
                 💾 Almacenamiento y Backup
               </button>
               <button
+                className={`nav-tab ${activeTab === 'analitica-demografica' ? 'selected' : ''}`}
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => {
+                  setActiveTab('analitica-demografica');
+                  setSidebarOpen(false);
+                }}
+              >
+                📊 Analítica Demográfica
+              </button>
+              <button
                 className={`nav-tab ${activeTab === 'password' ? 'selected' : ''}`}
                 style={{ justifyContent: 'flex-start' }}
                 onClick={() => {

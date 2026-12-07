@@ -66,6 +66,7 @@ test('Recadito Modular Backend (5 Módulos Desacoplados): Products/Stock, Orders
       'payments',
       'rewards',
       'operations',
+      'analytics-export',
     ]);
   });
 
