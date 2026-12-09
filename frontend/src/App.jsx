@@ -6,6 +6,7 @@ import { LoginAndRegisterView } from './modules/auth/LoginAndRegisterView';
 import { SoporteConsoleView } from './modules/soporte/SoporteConsoleView';
 import { CompanyUsersAndAuditView } from './modules/core-views/CompanyUsersAndAuditView';
 import { DeliveryRouteView } from './modules/recadito/RecaditoModules';
+import { InstallPWAButton } from './components/InstallPWAButton';
 
 export function App() {
   const [auth, setAuth] = useState(authStore.getState());
@@ -266,6 +267,7 @@ export function App() {
         </nav>
 
         <div className="stack-md" style={{ padding: '1rem', borderTop: '1px solid var(--color-border)' }}>
+          <InstallPWAButton />
           {auth.isSoporte && auth.isInCompany && (
             <button type="button" className="btn btn-primary" onClick={handleExitCompanySoporte}>
               ← Salir de la empresa
