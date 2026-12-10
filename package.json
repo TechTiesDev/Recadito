@@ -11,5 +11,8 @@
     "test": "node --test backend/tests/*.test.js",
     "android:apk": "npm --prefix frontend run android:apk",
     "android:aab": "npm --prefix frontend run android:aab"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }
