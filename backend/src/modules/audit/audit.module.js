@@ -1,7 +1,8 @@
 const { uuidv7 } = require('../../core/uuidv7');
 const { logger } = require('../../core/logger');
+const { PROYECTO } = require('../../core/database');
 
-function recordAudit(
+async function recordAudit(
   db,
   {
     empresaId = null,
@@ -17,21 +18,24 @@ function recordAudit(
 ) {
   const id = uuidv7();
   const creadoEn = new Date().toISOString();
-  db.prepare(`
-    INSERT INTO audit_logs (id, empresa_id, usuario_id, rol_usuario, terminal, modulo, accion, entidad_afectada, entidad_id, detalle_json, creado_en)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    empresaId,
-    usuarioId,
-    rolUsuario,
-    terminal,
-    modulo,
-    accion,
-    entidadAfectada,
-    entidadId,
-    JSON.stringify(detalle || {}),
-    creadoEn
+  await db.run(
+    `INSERT INTO audit_logs
+       (id, proyecto, empresa_id, usuario_id, rol_usuario, terminal, modulo, accion, entidad_afectada, entidad_id, detalle_json, creado_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      PROYECTO,
+      empresaId,
+      usuarioId,
+      rolUsuario,
+      terminal,
+      modulo,
+      accion,
+      entidadAfectada,
+      entidadId,
+      JSON.stringify(detalle || {}),
+      creadoEn,
+    ]
   );
 
   logger.audit(`${modulo}:${accion}`, {
@@ -45,9 +49,9 @@ function recordAudit(
   return { id, empresa_id: empresaId, modulo, accion, creado_en: creadoEn };
 }
 
-function listAuditLogs(db, { empresaId, modulo = null, accion = null, limit = 100 }) {
-  const clauses = ['a.empresa_id = ?'];
-  const params = [empresaId];
+async function listAuditLogs(db, { empresaId, modulo = null, accion = null, limit = 100 }) {
+  const clauses = ['a.proyecto = ?', 'a.empresa_id = ?'];
+  const params = [PROYECTO, empresaId];
 
   if (modulo) {
     clauses.push('a.modulo = ?');
@@ -59,16 +63,15 @@ function listAuditLogs(db, { empresaId, modulo = null, accion = null, limit = 10
   }
   params.push(Math.min(Number(limit) || 100, 500));
 
-  return db
-    .prepare(`
-      SELECT a.*, u.nombre AS usuario_nombre, u.username AS usuario_username
-      FROM audit_logs a
-      JOIN usuarios u ON u.id = a.usuario_id
-      WHERE ${clauses.join(' AND ')}
-      ORDER BY a.creado_en DESC
-      LIMIT ?
-    `)
-    .all(...params);
+  return db.all(
+    `SELECT a.*, u.nombre AS usuario_nombre, u.username AS usuario_username
+     FROM audit_logs a
+     JOIN usuarios u ON u.id = a.usuario_id
+     WHERE ${clauses.join(' AND ')}
+     ORDER BY a.creado_en DESC
+     LIMIT ?`,
+    params
+  );
 }
 
 const auditModule = {
@@ -82,8 +85,8 @@ const auditModule = {
       method: 'GET',
       path: '',
       permission: 'VER_AUDITORIA_EMPRESA',
-      handler: ({ db, actor, query }) => {
-        const items = listAuditLogs(db, {
+      handler: async ({ db, actor, query }) => {
+        const items = await listAuditLogs(db, {
           empresaId: actor.empresa_id,
           modulo: query.get('modulo') || null,
           accion: query.get('accion') || null,

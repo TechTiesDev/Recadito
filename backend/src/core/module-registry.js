@@ -72,10 +72,10 @@ class ModuleRegistry {
     return this;
   }
 
-  initializeAll(db) {
+  async initializeAll(db) {
     for (const mod of this.modules.values()) {
       if (typeof mod.init === 'function') {
-        mod.init(db);
+        await mod.init(db);
       }
     }
   }
@@ -92,7 +92,7 @@ class ModuleRegistry {
     return null;
   }
 
-  resolveActor(req, db, { allowWithoutCompany = false, permission = null } = {}) {
+  async resolveActor(req, db, { allowWithoutCompany = false, permission = null } = {}) {
     const authHeader = req.headers['authorization'] || '';
     if (!authHeader.startsWith('Bearer ')) {
       throw new UnauthorizedError('No autenticado. Token Bearer requerido.');
@@ -104,7 +104,7 @@ class ModuleRegistry {
     }
 
     const userId = payload.sub || payload.id;
-    const user = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(userId);
+    const user = await db.get('SELECT * FROM usuarios WHERE id = ?', [userId]);
     if (!user || !user.activo) {
       throw new UnauthorizedError('Usuario inexistente o deshabilitado.');
     }
@@ -113,7 +113,7 @@ class ModuleRegistry {
       if (!user.empresa_id) {
         throw new ForbiddenError('El usuario no tiene una empresa asignada.');
       }
-      const empresa = db.prepare('SELECT * FROM empresas WHERE id = ?').get(user.empresa_id);
+      const empresa = await db.get('SELECT * FROM empresas WHERE id = ?', [user.empresa_id]);
       if (!empresa || !empresa.activo) {
         throw new ForbiddenError('La empresa asociada se encuentra inactiva.');
       }
@@ -122,7 +122,7 @@ class ModuleRegistry {
     } else {
       // Rol SOPORTE: puede operar globalmente (empresa_id = null) o inmerso en una empresa
       if (payload.empresa_id) {
-        const empresa = db.prepare('SELECT * FROM empresas WHERE id = ?').get(payload.empresa_id);
+        const empresa = await db.get('SELECT * FROM empresas WHERE id = ?', [payload.empresa_id]);
         if (!empresa) {
           throw new NotFoundError('La empresa del contexto de soporte no existe.');
         }

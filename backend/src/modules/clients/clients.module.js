@@ -1,4 +1,5 @@
 const { uuidv7 } = require('../../core/uuidv7');
+const { PROYECTO } = require('../../core/database');
 const { hashPassword, issueSessionTokens } = require('../../core/crypto');
 const { ValidationError, ConflictError, NotFoundError } = require('../../core/errors');
 const { recordAudit } = require('../audit/audit.module');
@@ -16,10 +17,11 @@ const clientsModule = {
       method: 'GET',
       path: '/comercios',
       public: true,
-      handler: ({ db }) => {
-        const items = db
-          .prepare('SELECT id, nombre, direccion FROM empresas WHERE activo = 1 ORDER BY nombre ASC')
-          .all();
+      handler: async ({ db }) => {
+        const items = await db.all(
+          'SELECT id, nombre, direccion FROM empresas WHERE proyecto = ? AND activo = TRUE ORDER BY nombre ASC',
+          [PROYECTO]
+        );
         return { status: 200, data: { items, total: items.length } };
       },
     },
@@ -27,7 +29,7 @@ const clientsModule = {
       method: 'POST',
       path: '/registro',
       public: true,
-      handler: ({ db, body }) => {
+      handler: async ({ db, body }) => {
         const nombre = String(body.nombre || '').trim();
         const email = String(body.email || '').trim().toLowerCase();
         const telefono = String(body.telefono || '').trim();
@@ -45,11 +47,15 @@ const clientsModule = {
 
         let empresa = null;
         if (body.empresa_id) {
-          empresa = db
-            .prepare('SELECT * FROM empresas WHERE id = ? AND activo = 1')
-            .get(String(body.empresa_id).trim());
+          empresa = await db.get(
+            'SELECT * FROM empresas WHERE id = ? AND proyecto = ? AND activo = TRUE',
+            [String(body.empresa_id).trim(), PROYECTO]
+          );
         } else {
-          const activas = db.prepare('SELECT * FROM empresas WHERE activo = 1').all();
+          const activas = await db.all(
+            'SELECT * FROM empresas WHERE proyecto = ? AND activo = TRUE',
+            [PROYECTO]
+          );
           if (activas.length === 1) {
             empresa = activas[0];
           } else if (activas.length > 1) {
@@ -61,9 +67,11 @@ const clientsModule = {
           throw new NotFoundError('No existe un comercio activo disponible para el registro.');
         }
 
-        const dup = db
-          .prepare('SELECT id FROM usuarios WHERE LOWER(email) = ? OR LOWER(username) = ?')
-          .get(email, email);
+        const dup = await db.get(
+          `SELECT id FROM usuarios
+           WHERE proyecto IN (?, 'global') AND (LOWER(email) = ? OR LOWER(username) = ?)`,
+          [PROYECTO, email, email]
+        );
         if (dup) {
           throw new ConflictError('Ya existe una cuenta registrada con ese email.');
         }
@@ -78,25 +86,27 @@ const clientsModule = {
           genero: body.genero ? String(body.genero).trim() : 'S/D',
         });
 
-        db.prepare(`
-          INSERT INTO usuarios
-            (id, empresa_id, nombre, username, email, telefono, direccion, metadata_json, password_hash, rol, activo, creado_en, actualizado_en)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'CLIENTE', 1, ?, ?)
-        `).run(
-          id,
-          empresa.id,
-          nombre,
-          email,
-          email,
-          telefono,
-          direccion,
-          metadataJson,
-          hashPassword(password),
-          now,
-          now
+        await db.run(
+          `INSERT INTO usuarios
+             (id, proyecto, empresa_id, nombre, username, email, telefono, direccion, metadata_json, password_hash, rol, activo, creado_en, actualizado_en)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CLIENTE', TRUE, ?, ?)`,
+          [
+            id,
+            PROYECTO,
+            empresa.id,
+            nombre,
+            email,
+            email,
+            telefono,
+            direccion,
+            metadataJson,
+            hashPassword(password),
+            now,
+            now,
+          ]
         );
 
-        recordAudit(db, {
+        await recordAudit(db, {
           empresaId: empresa.id,
           usuarioId: id,
           rolUsuario: 'CLIENTE',
@@ -107,7 +117,7 @@ const clientsModule = {
           detalle: { email, nombre, telefono },
         });
 
-        const created = db.prepare('SELECT * FROM usuarios WHERE id = ?').get(id);
+        const created = await db.get('SELECT * FROM usuarios WHERE id = ?', [id]);
         const tokens = issueSessionTokens(created, empresa.nombre);
         return {
           status: 201,
@@ -135,15 +145,14 @@ const clientsModule = {
       method: 'GET',
       path: '',
       permission: 'GESTIONAR_CLIENTES_EMPRESA',
-      handler: ({ db, actor }) => {
-        const rows = db
-          .prepare(`
-            SELECT id, empresa_id, nombre, username, email, telefono, direccion, rol, activo, creado_en
-            FROM usuarios
-            WHERE empresa_id = ? AND rol = 'CLIENTE' AND activo = 1
-            ORDER BY nombre ASC
-          `)
-          .all(actor.empresa_id);
+      handler: async ({ db, actor }) => {
+        const rows = await db.all(
+          `SELECT id, empresa_id, nombre, username, email, telefono, direccion, rol, activo, creado_en
+           FROM usuarios
+           WHERE empresa_id = ? AND proyecto = ? AND rol = 'CLIENTE' AND activo = TRUE
+           ORDER BY nombre ASC`,
+          [actor.empresa_id, PROYECTO]
+        );
         return { status: 200, data: { items: rows, total: rows.length } };
       },
     },

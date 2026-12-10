@@ -318,7 +318,7 @@ function createAnalyticsExportModule({
           const rawResumen = await fetchAggregatedSummary(db, { desde, hasta, empresaId });
           const resumenRows = rawResumen.map((r) => sanitizeSummaryRow(r, proyecto, salt));
 
-          recordAudit(db, {
+          await recordAudit(db, {
             empresaId: empresaId || actor.empresa_id || null,
             usuarioId: actor.id,
             rolUsuario: actor.rol,

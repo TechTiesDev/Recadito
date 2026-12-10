@@ -1,8 +1,18 @@
 const { uuidv7 } = require('../../core/uuidv7');
-const { ValidationError, NotFoundError } = require('../../core/errors');
+const { PROYECTO } = require('../../core/database');
+const { ValidationError } = require('../../core/errors');
 const { hashPassword } = require('../../core/crypto');
-const { recordAudit } = require('../audit/audit.module');
 const { getStoreStartingPoint } = require('../orders-delivery/orders-delivery.module');
+
+function parseJsonSafe(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
 
 function formatLocalDate(d) {
   const year = d.getFullYear();
@@ -16,7 +26,6 @@ async function sendWhatsAppEvolution(phone, type, data = {}) {
   const apiKey = process.env.EVOLUTION_API_KEY;
   const instance = process.env.EVOLUTION_INSTANCE || 'recadito';
 
-  // Degradación elegante cuando Evolution API no está configurada
   if (!apiUrl || !apiKey) {
     return {
       success: true,
@@ -54,8 +63,28 @@ const operationsModule = {
     VER_PERFIL_TIENDA: ['CLIENTE', 'OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
     GESTIONAR_OPERACIONES_RECADITO: ['SUPERVISOR', 'DUENO', 'SOPORTE'],
   },
-  init(db) {
-    db.exec(`
+  async init(db) {
+    if (db.isPostgres) {
+      await db.exec(`
+        CREATE TABLE IF NOT EXISTS recadito.notificaciones_log (
+          id UUID PRIMARY KEY,
+          empresa_id UUID NOT NULL REFERENCES core.empresas(id) ON DELETE RESTRICT,
+          cliente_id UUID REFERENCES core.usuarios(id) ON DELETE SET NULL,
+          canal VARCHAR(20) NOT NULL DEFAULT 'WHATSAPP',
+          tipo VARCHAR(40) NOT NULL,
+          destino VARCHAR(100) NOT NULL,
+          mensaje TEXT NOT NULL,
+          estado VARCHAR(20) NOT NULL DEFAULT 'SENT',
+          proveedor_id VARCHAR(120),
+          creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        ALTER TABLE recadito.notificaciones_log ADD COLUMN IF NOT EXISTS proveedor_id VARCHAR(120);
+        CREATE INDEX IF NOT EXISTS idx_notif_empresa_fecha ON recadito.notificaciones_log(empresa_id, creado_en);
+      `);
+      return;
+    }
+
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS notificaciones_log (
         id TEXT PRIMARY KEY,
         empresa_id TEXT NOT NULL REFERENCES empresas(id) ON DELETE RESTRICT,
@@ -72,46 +101,41 @@ const operationsModule = {
     `);
   },
   routes: [
-    // =========================================================================
-    // 1. DASHBOARD STATS
-    // =========================================================================
     {
       method: 'GET',
       path: '/dashboard/stats',
       permission: 'GESTIONAR_OPERACIONES_RECADITO',
-      handler: ({ db, actor }) => {
-        const activeOrdersCount = db
-          .prepare(`
-            SELECT COUNT(*) AS total FROM pedidos
-            WHERE empresa_id = ? AND estado IN ('PENDING', 'CONFIRMED', 'PREPARING', 'DELIVERING')
-          `)
-          .get(actor.empresa_id).total;
+      handler: async ({ db, actor }) => {
+        const activeOrdersRow = await db.get(
+          `SELECT COUNT(*) AS total FROM pedidos
+           WHERE empresa_id = ? AND estado IN ('PENDING', 'CONFIRMED', 'PREPARING', 'DELIVERING')`,
+          [actor.empresa_id]
+        );
 
-        const revenueRow = db
-          .prepare(`
-            SELECT COALESCE(SUM(total), 0) AS total_revenue FROM pedidos
-            WHERE empresa_id = ? AND (estado_pago = 'APPROVED' OR estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
-          `)
-          .get(actor.empresa_id);
+        const revenueRow = await db.get(
+          `SELECT COALESCE(SUM(total), 0) AS total_revenue FROM pedidos
+           WHERE empresa_id = ? AND (estado_pago = 'APPROVED' OR estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))`,
+          [actor.empresa_id]
+        );
 
-        const lowStockCount = db
-          .prepare(`
-            SELECT COUNT(*) AS total FROM productos
-            WHERE empresa_id = ? AND activo = 1 AND stock_actual <= stock_minimo
-          `)
-          .get(actor.empresa_id).total;
+        const lowStockRow = await db.get(
+          `SELECT COUNT(*) AS total FROM productos
+           WHERE empresa_id = ? AND activo = TRUE AND stock_actual <= stock_minimo`,
+          [actor.empresa_id]
+        );
 
-        const activeProductsCount = db
-          .prepare('SELECT COUNT(*) AS total FROM productos WHERE empresa_id = ? AND activo = 1')
-          .get(actor.empresa_id).total;
+        const activeProductsRow = await db.get(
+          'SELECT COUNT(*) AS total FROM productos WHERE empresa_id = ? AND activo = TRUE',
+          [actor.empresa_id]
+        );
 
         let pendingTasksCount = 0;
         try {
-          pendingTasksCount = db
-            .prepare(
-              "SELECT COUNT(*) AS total FROM tareas_completadas WHERE empresa_id = ? AND estado = 'PENDING'"
-            )
-            .get(actor.empresa_id).total;
+          const row = await db.get(
+            "SELECT COUNT(*) AS total FROM tareas_completadas WHERE empresa_id = ? AND estado = 'PENDING'",
+            [actor.empresa_id]
+          );
+          pendingTasksCount = Number(row?.total || 0);
         } catch {
           pendingTasksCount = 0;
         }
@@ -119,24 +143,20 @@ const operationsModule = {
         return {
           status: 200,
           data: {
-            activeOrdersCount: Number(activeOrdersCount || 0),
+            activeOrdersCount: Number(activeOrdersRow?.total || 0),
             totalRevenue: Number(revenueRow?.total_revenue || 0),
-            lowStockCount: Number(lowStockCount || 0),
-            pendingTasksCount: Number(pendingTasksCount || 0),
-            activeProductsCount: Number(activeProductsCount || 0),
+            lowStockCount: Number(lowStockRow?.total || 0),
+            pendingTasksCount,
+            activeProductsCount: Number(activeProductsRow?.total || 0),
           },
         };
       },
     },
-
-    // =========================================================================
-    // 2. ANALYTICS (EVOLUCIÓN DIARIA, INGRESO MENSUAL Y TOP PRODUCTOS)
-    // =========================================================================
     {
       method: 'GET',
       path: '/analytics',
       permission: 'GESTIONAR_OPERACIONES_RECADITO',
-      handler: ({ db, actor, query }) => {
+      handler: async ({ db, actor, query }) => {
         const startDateParam = query.get('startDate');
         const endDateParam = query.get('endDate');
 
@@ -146,14 +166,13 @@ const operationsModule = {
         const end = endDateParam ? new Date(endDateParam) : new Date();
         end.setHours(23, 59, 59, 999);
 
-        const orders = db
-          .prepare(`
-            SELECT * FROM pedidos
-            WHERE empresa_id = ?
-              AND (estado_pago = 'APPROVED' OR estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
-            ORDER BY creado_en ASC
-          `)
-          .all(actor.empresa_id);
+        const orders = await db.all(
+          `SELECT * FROM pedidos
+           WHERE empresa_id = ?
+             AND (estado_pago = 'APPROVED' OR estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
+           ORDER BY creado_en ASC`,
+          [actor.empresa_id]
+        );
 
         const currentOrders = orders.filter((o) => {
           const d = new Date(o.creado_en);
@@ -164,7 +183,6 @@ const operationsModule = {
         const totalOrders = currentOrders.length;
         const ticketAverage = totalOrders > 0 ? totalRevenue / totalOrders : 0;
 
-        // Evolución de ventas diarias con fecha local YYYY-MM-DD
         const dailyMap = new Map();
         const cursor = new Date(start.getTime());
         while (cursor <= end) {
@@ -194,18 +212,17 @@ const operationsModule = {
           }
         }
 
-        const topProductsRows = db
-          .prepare(`
-            SELECT ip.producto_nombre AS name, SUM(ip.cantidad) AS value
-            FROM items_pedido ip
-            JOIN pedidos p ON p.id = ip.pedido_id
-            WHERE ip.empresa_id = ?
-              AND (p.estado_pago = 'APPROVED' OR p.estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
-            GROUP BY ip.producto_id, ip.producto_nombre
-            ORDER BY value DESC
-            LIMIT 5
-          `)
-          .all(actor.empresa_id);
+        const topProductsRows = await db.all(
+          `SELECT ip.producto_nombre AS name, SUM(ip.cantidad) AS value
+           FROM items_pedido ip
+           JOIN pedidos p ON p.id = ip.pedido_id
+           WHERE p.empresa_id = ?
+             AND (p.estado_pago = 'APPROVED' OR p.estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
+           GROUP BY ip.producto_id, ip.producto_nombre
+           ORDER BY value DESC
+           LIMIT 5`,
+          [actor.empresa_id]
+        );
 
         return {
           status: 200,
@@ -224,18 +241,14 @@ const operationsModule = {
         };
       },
     },
-
-    // =========================================================================
-    // 3. PERFIL DE TIENDA (UBICACIÓN DEL LOCAL COMO INICIO DE RUTA DELIVERY)
-    // =========================================================================
     {
       method: 'GET',
       path: '/perfil-tienda',
       permission: 'VER_PERFIL_TIENDA',
-      handler: ({ db, actor }) => {
+      handler: async ({ db, actor }) => {
         return {
           status: 200,
-          data: getStoreStartingPoint(db, actor.empresa_id),
+          data: await getStoreStartingPoint(db, actor.empresa_id),
         };
       },
     },
@@ -243,16 +256,9 @@ const operationsModule = {
       method: 'PUT',
       path: '/perfil-tienda',
       permission: 'GESTIONAR_OPERACIONES_RECADITO',
-      handler: ({ db, actor, body }) => {
-        const empresa = db
-          .prepare('SELECT * FROM empresas WHERE id = ?')
-          .get(actor.empresa_id);
-        let cfg = {};
-        try {
-          cfg = JSON.parse(empresa?.config_json || '{}');
-        } catch {
-          cfg = {};
-        }
+      handler: async ({ db, actor, body }) => {
+        const empresa = await db.get('SELECT * FROM empresas WHERE id = ?', [actor.empresa_id]);
+        const cfg = parseJsonSafe(empresa?.config_json);
 
         if (body.lat !== undefined) cfg.lat = Number(body.lat);
         if (body.lng !== undefined) cfg.lng = Number(body.lng);
@@ -263,55 +269,49 @@ const operationsModule = {
         const nextTelefono =
           body.telefono !== undefined ? String(body.telefono).trim() : empresa.telefono;
 
-        db.prepare(`
-          UPDATE empresas
-          SET nombre = ?, direccion = ?, telefono = ?, config_json = ?, actualizado_en = ?
-          WHERE id = ?
-        `).run(
-          nextNombre,
-          nextDireccion,
-          nextTelefono,
-          JSON.stringify(cfg),
-          new Date().toISOString(),
-          actor.empresa_id
+        await db.run(
+          `UPDATE empresas
+           SET nombre = ?, direccion = ?, telefono = ?, config_json = ?, actualizado_en = ?
+           WHERE id = ?`,
+          [
+            nextNombre,
+            nextDireccion,
+            nextTelefono,
+            JSON.stringify(cfg),
+            new Date().toISOString(),
+            actor.empresa_id,
+          ]
         );
 
         return {
           status: 200,
-          data: getStoreStartingPoint(db, actor.empresa_id),
+          data: await getStoreStartingPoint(db, actor.empresa_id),
         };
       },
     },
-
-    // =========================================================================
-    // 4. STAFF / REPARTIDORES
-    // =========================================================================
     {
       method: 'GET',
       path: '/staff',
       permission: 'GESTIONAR_OPERACIONES_RECADITO',
-      handler: ({ db, actor }) => {
-        const rows = db
-          .prepare(`
-            SELECT id, empresa_id, nombre, username, email, telefono, rol, activo, creado_en
-            FROM usuarios
-            WHERE empresa_id = ? AND rol != 'SOPORTE'
-            ORDER BY creado_en DESC
-          `)
-          .all(actor.empresa_id);
+      handler: async ({ db, actor }) => {
+        const rows = await db.all(
+          `SELECT id, empresa_id, nombre, username, email, telefono, rol, activo, creado_en
+           FROM usuarios
+           WHERE empresa_id = ? AND proyecto = ? AND rol != 'SOPORTE'
+           ORDER BY creado_en DESC`,
+          [actor.empresa_id, PROYECTO]
+        );
 
-        // C2: Contar clientes únicos con al menos una compra confirmada/cobrada (excluyendo CANCELLED y PENDING sin pago)
-        const clientesRow = db
-          .prepare(`
-            SELECT COUNT(DISTINCT p.cliente_id) AS total_clientes_compra
-            FROM pedidos p
-            JOIN usuarios u ON u.id = p.cliente_id
-            WHERE p.empresa_id = ?
-              AND u.rol = 'CLIENTE'
-              AND p.estado != 'CANCELLED'
-              AND (p.estado_pago = 'APPROVED' OR p.estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))
-          `)
-          .get(actor.empresa_id);
+        const clientesRow = await db.get(
+          `SELECT COUNT(DISTINCT p.cliente_id) AS total_clientes_compra
+           FROM pedidos p
+           JOIN usuarios u ON u.id = p.cliente_id
+           WHERE p.empresa_id = ?
+             AND u.rol = 'CLIENTE'
+             AND p.estado != 'CANCELLED'
+             AND (p.estado_pago = 'APPROVED' OR p.estado IN ('CONFIRMED', 'PREPARING', 'DELIVERING', 'DELIVERED'))`,
+          [actor.empresa_id]
+        );
 
         return {
           status: 200,
@@ -327,7 +327,7 @@ const operationsModule = {
       method: 'POST',
       path: '/staff',
       permission: 'GESTIONAR_OPERACIONES_RECADITO',
-      handler: ({ db, actor, body }) => {
+      handler: async ({ db, actor, body }) => {
         const email = String(body.email || body.username || '').trim().toLowerCase();
         const nombre = String(body.nombre || email.split('@')[0] || '').trim();
         const rol = String(body.rol || 'OPERADOR').trim().toUpperCase();
@@ -336,55 +336,62 @@ const operationsModule = {
           throw new ValidationError('email o username es obligatorio.');
         }
 
-        const existing = db
-          .prepare('SELECT * FROM usuarios WHERE empresa_id = ? AND (LOWER(email) = ? OR LOWER(username) = ?)')
-          .get(actor.empresa_id, email, email);
+        const existing = await db.get(
+          `SELECT * FROM usuarios
+           WHERE empresa_id = ? AND proyecto = ? AND (LOWER(email) = ? OR LOWER(username) = ?)`,
+          [actor.empresa_id, PROYECTO, email, email]
+        );
 
         const now = new Date().toISOString();
         if (existing) {
-          db.prepare('UPDATE usuarios SET rol = ?, actualizado_en = ? WHERE id = ?').run(
+          await db.run('UPDATE usuarios SET rol = ?, actualizado_en = ? WHERE id = ?', [
             rol,
             now,
-            existing.id
+            existing.id,
+          ]);
+          const updated = await db.get(
+            'SELECT id, nombre, email, telefono, rol, activo FROM usuarios WHERE id = ?',
+            [existing.id]
           );
-          const updated = db.prepare('SELECT id, nombre, email, telefono, rol, activo FROM usuarios WHERE id = ?').get(existing.id);
           return { status: 200, data: { staff: updated } };
         }
 
         const id = uuidv7();
-        db.prepare(`
-          INSERT INTO usuarios
-            (id, empresa_id, nombre, username, email, telefono, password_hash, rol, activo, creado_en, actualizado_en)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-        `).run(
-          id,
-          actor.empresa_id,
-          nombre,
-          email,
-          email,
-          body.telefono || null,
-          hashPassword(body.password || 'del123'),
-          rol,
-          now,
-          now
+        await db.run(
+          `INSERT INTO usuarios
+             (id, proyecto, empresa_id, nombre, username, email, telefono, password_hash, rol, activo, creado_en, actualizado_en)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?)`,
+          [
+            id,
+            PROYECTO,
+            actor.empresa_id,
+            nombre,
+            email,
+            email,
+            body.telefono || null,
+            hashPassword(body.password || 'del123'),
+            rol,
+            now,
+            now,
+          ]
         );
 
-        const created = db.prepare('SELECT id, nombre, email, telefono, rol, activo FROM usuarios WHERE id = ?').get(id);
+        const created = await db.get(
+          'SELECT id, nombre, email, telefono, rol, activo FROM usuarios WHERE id = ?',
+          [id]
+        );
         return { status: 201, data: { staff: created } };
       },
     },
-
-    // =========================================================================
-    // 5. NOTIFICACIONES + WHATSAPP EVOLUTION API (DEGRADACIÓN ELEGANTE)
-    // =========================================================================
     {
       method: 'GET',
       path: '/notificaciones',
       permission: 'GESTIONAR_OPERACIONES_RECADITO',
-      handler: ({ db, actor }) => {
-        const items = db
-          .prepare('SELECT * FROM notificaciones_log WHERE empresa_id = ? ORDER BY creado_en DESC LIMIT 100')
-          .all(actor.empresa_id);
+      handler: async ({ db, actor }) => {
+        const items = await db.all(
+          'SELECT * FROM notificaciones_log WHERE empresa_id = ? ORDER BY creado_en DESC LIMIT 100',
+          [actor.empresa_id]
+        );
         return { status: 200, data: { items, total: items.length } };
       },
     },
@@ -405,20 +412,21 @@ const operationsModule = {
         const id = uuidv7();
         const now = new Date().toISOString();
 
-        db.prepare(`
-          INSERT INTO notificaciones_log
-            (id, empresa_id, cliente_id, canal, tipo, destino, mensaje, estado, proveedor_id, creado_en)
-          VALUES (?, ?, ?, 'WHATSAPP', ?, ?, ?, ?, ?, ?)
-        `).run(
-          id,
-          actor.empresa_id,
-          body.clientId || null,
-          type,
-          phone,
-          message,
-          waResult.success ? 'SENT' : 'ERROR',
-          waResult.messageId || null,
-          now
+        await db.run(
+          `INSERT INTO notificaciones_log
+             (id, empresa_id, cliente_id, canal, tipo, destino, mensaje, estado, proveedor_id, creado_en)
+           VALUES (?, ?, ?, 'WHATSAPP', ?, ?, ?, ?, ?, ?)`,
+          [
+            id,
+            actor.empresa_id,
+            body.clientId || null,
+            type,
+            phone,
+            message,
+            waResult.success ? 'SENT' : 'ERROR',
+            waResult.messageId || null,
+            now,
+          ]
         );
 
         return {

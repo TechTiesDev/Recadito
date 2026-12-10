@@ -1,7 +1,7 @@
 const { createAnalyticsExportModule } = require('./analytics-export.module');
 
-function buildDateAndTenantWhere({ desde, hasta, empresaId }) {
-  const clauses = ['1=1'];
+function buildDateAndTenantWhere(db, { desde, hasta, empresaId }) {
+  const clauses = ["e.proyecto = 'recadito'"];
   const params = [];
 
   if (empresaId) {
@@ -9,11 +9,19 @@ function buildDateAndTenantWhere({ desde, hasta, empresaId }) {
     params.push(empresaId);
   }
   if (desde) {
-    clauses.push('substr(p.creado_en, 1, 10) >= ?');
+    clauses.push(
+      db.isPostgres
+        ? "to_char(p.creado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD') >= ?"
+        : 'substr(p.creado_en, 1, 10) >= ?'
+    );
     params.push(desde);
   }
   if (hasta) {
-    clauses.push('substr(p.creado_en, 1, 10) <= ?');
+    clauses.push(
+      db.isPostgres
+        ? "to_char(p.creado_en AT TIME ZONE 'UTC', 'YYYY-MM-DD') <= ?"
+        : 'substr(p.creado_en, 1, 10) <= ?'
+    );
     params.push(hasta);
   }
 
@@ -24,44 +32,43 @@ function createRecaditoAnalyticsModule() {
   return createAnalyticsExportModule({
     proyecto: 'recadito',
     async fetchRawTransactions(db, filters) {
-      const { whereSql, params } = buildDateAndTenantWhere(filters);
+      const { whereSql, params } = buildDateAndTenantWhere(db, filters);
 
-      const rows = db
-        .prepare(`
-          SELECT
-            p.id AS pedido_id,
-            p.empresa_id,
-            e.config_json AS empresa_config_json,
-            p.cliente_id,
-            u.metadata_json AS cliente_metadata_json,
-            p.lat AS zona_lat,
-            p.lng AS zona_lng,
-            p.creado_en,
-            p.total AS monto_total,
-            p.estado,
-            p.estado_pago,
-            p.comprobante_url,
-            p.mp_payment_id,
-            COALESCE(
-              (SELECT COALESCE(prod.categoria, 'GENERAL')
-               FROM items_pedido ip
-               LEFT JOIN productos prod ON prod.id = ip.producto_id
-               WHERE ip.pedido_id = p.id
-               ORDER BY ip.subtotal DESC
-               LIMIT 1),
-              'GENERAL'
-            ) AS categoria_principal,
-            COALESCE(
-              (SELECT SUM(ip.cantidad) FROM items_pedido ip WHERE ip.pedido_id = p.id),
-              1
-            ) AS cantidad_items
-          FROM pedidos p
-          JOIN empresas e ON e.id = p.empresa_id
-          LEFT JOIN usuarios u ON u.id = p.cliente_id
-          WHERE ${whereSql}
-          ORDER BY p.creado_en DESC
-        `)
-        .all(...params);
+      const rows = await db.all(
+        `SELECT
+           p.id AS pedido_id,
+           p.empresa_id,
+           e.config_json AS empresa_config_json,
+           p.cliente_id,
+           u.metadata_json AS cliente_metadata_json,
+           p.lat AS zona_lat,
+           p.lng AS zona_lng,
+           p.creado_en,
+           p.total AS monto_total,
+           p.estado,
+           p.estado_pago,
+           p.comprobante_url,
+           p.mp_payment_id,
+           COALESCE(
+             (SELECT COALESCE(prod.categoria, 'GENERAL')
+              FROM items_pedido ip
+              LEFT JOIN productos prod ON prod.id = ip.producto_id
+              WHERE ip.pedido_id = p.id
+              ORDER BY ip.subtotal DESC
+              LIMIT 1),
+             'GENERAL'
+           ) AS categoria_principal,
+           COALESCE(
+             (SELECT SUM(ip.cantidad) FROM items_pedido ip WHERE ip.pedido_id = p.id),
+             1
+           ) AS cantidad_items
+         FROM pedidos p
+         JOIN empresas e ON e.id = p.empresa_id
+         LEFT JOIN usuarios u ON u.id = p.cliente_id
+         WHERE ${whereSql}
+         ORDER BY p.creado_en DESC`,
+        params
+      );
 
       return rows.map((r) => ({
         proyecto: 'recadito',
@@ -87,47 +94,65 @@ function createRecaditoAnalyticsModule() {
     },
 
     async fetchAggregatedSummary(db, filters) {
-      const { whereSql, params } = buildDateAndTenantWhere(filters);
+      const { whereSql, params } = buildDateAndTenantWhere(db, filters);
+      const monthExpr = db.isPostgres
+        ? "to_char(p.creado_en AT TIME ZONE 'UTC', 'YYYY-MM')"
+        : 'substr(p.creado_en, 1, 7)';
 
-      const rows = db
-        .prepare(`
-          SELECT
-            'recadito' AS proyecto,
-            p.empresa_id,
-            e.config_json AS empresa_config_json,
-            substr(p.creado_en, 1, 7) AS anio_mes,
-            COALESCE(
-              (SELECT COALESCE(prod.categoria, 'GENERAL')
-               FROM items_pedido ip
-               LEFT JOIN productos prod ON prod.id = ip.producto_id
-               WHERE ip.pedido_id = p.id
-               ORDER BY ip.subtotal DESC
-               LIMIT 1),
-              'GENERAL'
-            ) AS categoria_principal,
-            CASE
-              WHEN p.mp_payment_id IS NOT NULL THEN 'MERCADOPAGO'
-              WHEN p.comprobante_url IS NOT NULL THEN 'QR_TRANSFERENCIA'
-              ELSE 'EFECTIVO'
-            END AS medio_pago,
-            COUNT(DISTINCT p.id) AS total_operaciones,
-            COUNT(DISTINCT p.cliente_id) AS clientes_unicos_estimados,
-            COALESCE(SUM(
-              COALESCE((SELECT SUM(ip.cantidad) FROM items_pedido ip WHERE ip.pedido_id = p.id), 1)
-            ), 0) AS unidades_totales,
-            COALESCE(SUM(p.total), 0) AS monto_sumado,
-            COALESCE(AVG(p.total), 0) AS ticket_promedio
-          FROM pedidos p
-          JOIN empresas e ON e.id = p.empresa_id
-          WHERE ${whereSql}
-          GROUP BY
-            p.empresa_id,
-            anio_mes,
-            categoria_principal,
-            medio_pago
-          ORDER BY anio_mes DESC, monto_sumado DESC
-        `)
-        .all(...params);
+      const rows = await db.all(
+        `SELECT
+           proyecto,
+           empresa_id,
+           empresa_config_json,
+           anio_mes,
+           categoria_principal,
+           medio_pago,
+           COUNT(DISTINCT pedido_id) AS total_operaciones,
+           COUNT(DISTINCT cliente_id) AS clientes_unicos_estimados,
+           COALESCE(SUM(cantidad_items), 0) AS unidades_totales,
+           COALESCE(SUM(monto_total), 0) AS monto_sumado,
+           COALESCE(AVG(monto_total), 0) AS ticket_promedio
+         FROM (
+           SELECT
+             'recadito' AS proyecto,
+             p.id AS pedido_id,
+             p.cliente_id,
+             p.empresa_id,
+             e.config_json AS empresa_config_json,
+             ${monthExpr} AS anio_mes,
+             COALESCE(
+               (SELECT COALESCE(prod.categoria, 'GENERAL')
+                FROM items_pedido ip
+                LEFT JOIN productos prod ON prod.id = ip.producto_id
+                WHERE ip.pedido_id = p.id
+                ORDER BY ip.subtotal DESC
+                LIMIT 1),
+               'GENERAL'
+             ) AS categoria_principal,
+             CASE
+               WHEN p.mp_payment_id IS NOT NULL THEN 'MERCADOPAGO'
+               WHEN p.comprobante_url IS NOT NULL THEN 'QR_TRANSFERENCIA'
+               ELSE 'EFECTIVO'
+             END AS medio_pago,
+             COALESCE(
+               (SELECT SUM(ip.cantidad) FROM items_pedido ip WHERE ip.pedido_id = p.id),
+               1
+             ) AS cantidad_items,
+             p.total AS monto_total
+           FROM pedidos p
+           JOIN empresas e ON e.id = p.empresa_id
+           WHERE ${whereSql}
+         ) base
+         GROUP BY
+           proyecto,
+           empresa_id,
+           empresa_config_json,
+           anio_mes,
+           categoria_principal,
+           medio_pago
+         ORDER BY anio_mes DESC, monto_sumado DESC`,
+        params
+      );
 
       return rows;
     },

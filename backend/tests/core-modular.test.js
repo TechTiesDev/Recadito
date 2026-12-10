@@ -274,18 +274,17 @@ test('Core Blueprint Modular: Migraciones, Multi-Tenant, RBAC, Auditoría Inmuta
     assert.ok(auditRes.json.data.total >= 3);
 
     // Intentar borrar o modificar directamente en SQL debe lanzar VIOLACION_SEGURIDAD_RNF04
-    assert.throws(() => {
-      db.exec('DELETE FROM audit_logs;');
-    }, /VIOLACION_SEGURIDAD_RNF04/);
+    await assert.rejects(() => db.exec('DELETE FROM audit_logs;'), /VIOLACION_SEGURIDAD_RNF04/);
 
-    assert.throws(() => {
-      db.exec("UPDATE audit_logs SET accion = 'MANIPULADO';");
-    }, /VIOLACION_SEGURIDAD_RNF04/);
+    await assert.rejects(
+      () => db.exec("UPDATE audit_logs SET accion = 'MANIPULADO';"),
+      /VIOLACION_SEGURIDAD_RNF04/
+    );
 
     // Ejecutar Hot Backup en caliente con checksum SHA-256
     const tmpBackupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'modular-backup-test-'));
     const { runHotBackup } = require('../src/core/database');
-    const backupInfo = runHotBackup(db, tmpBackupDir, null, empresaIdA);
+    const backupInfo = await runHotBackup(db, tmpBackupDir, null, empresaIdA);
     assert.ok(fs.existsSync(backupInfo.archivo));
     assert.ok(backupInfo.tamano_bytes > 0);
     assert.equal(backupInfo.checksum_sha256.length, 64);

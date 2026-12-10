@@ -2,11 +2,6 @@ const { uuidv7 } = require('../../core/uuidv7');
 const { ValidationError } = require('../../core/errors');
 const { recordAudit } = require('../audit/audit.module');
 
-/**
- * Módulo de ejemplo que demuestra cómo acoplar lógica específica de un proyecto
- * (ej. rubros de Caja y Arqueo, repuestos de TallerApp o productos de Recadito)
- * sobre el Core Blueprint sin tocar una sola línea del núcleo.
- */
 const catalogoItemsModule = {
   name: 'catalogo-items',
   prefix: '/api/v1/catalogo-items',
@@ -14,8 +9,25 @@ const catalogoItemsModule = {
     LEER_CATALOGO: ['OPERADOR', 'SUPERVISOR', 'DUENO', 'SOPORTE'],
     EDITAR_CATALOGO: ['DUENO', 'SOPORTE'],
   },
-  init(db) {
-    db.exec(`
+  async init(db) {
+    if (db.isPostgres) {
+      await db.exec(`
+        CREATE TABLE IF NOT EXISTS catalogo_items (
+          id UUID PRIMARY KEY,
+          empresa_id UUID NOT NULL REFERENCES core.empresas(id) ON DELETE RESTRICT,
+          codigo VARCHAR(80) NOT NULL,
+          nombre VARCHAR(150) NOT NULL,
+          precio_centavos INTEGER NOT NULL DEFAULT 0 CHECK (precio_centavos >= 0),
+          activo BOOLEAN NOT NULL DEFAULT TRUE,
+          creado_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          UNIQUE(empresa_id, codigo)
+        );
+        CREATE INDEX IF NOT EXISTS idx_catalogo_items_empresa ON catalogo_items(empresa_id, activo);
+      `);
+      return;
+    }
+
+    await db.exec(`
       CREATE TABLE IF NOT EXISTS catalogo_items (
         id TEXT PRIMARY KEY,
         empresa_id TEXT NOT NULL REFERENCES empresas(id) ON DELETE RESTRICT,
@@ -34,10 +46,11 @@ const catalogoItemsModule = {
       method: 'GET',
       path: '',
       permission: 'LEER_CATALOGO',
-      handler: ({ db, actor }) => {
-        const items = db
-          .prepare('SELECT * FROM catalogo_items WHERE empresa_id = ? ORDER BY nombre ASC')
-          .all(actor.empresa_id);
+      handler: async ({ db, actor }) => {
+        const items = await db.all(
+          'SELECT * FROM catalogo_items WHERE empresa_id = ? ORDER BY nombre ASC',
+          [actor.empresa_id]
+        );
         return { status: 200, data: { items, total: items.length } };
       },
     },
@@ -45,7 +58,7 @@ const catalogoItemsModule = {
       method: 'POST',
       path: '',
       permission: 'EDITAR_CATALOGO',
-      handler: ({ db, actor, body }) => {
+      handler: async ({ db, actor, body }) => {
         const codigo = String(body.codigo || '').trim().toUpperCase();
         const nombre = String(body.nombre || '').trim();
         const precioCentavos = Number(body.precio_centavos ?? 0);
@@ -55,12 +68,13 @@ const catalogoItemsModule = {
         }
 
         const id = uuidv7();
-        db.prepare(`
-          INSERT INTO catalogo_items (id, empresa_id, codigo, nombre, precio_centavos, activo)
-          VALUES (?, ?, ?, ?, ?, 1)
-        `).run(id, actor.empresa_id, codigo, nombre, precioCentavos);
+        await db.run(
+          `INSERT INTO catalogo_items (id, empresa_id, codigo, nombre, precio_centavos, activo)
+           VALUES (?, ?, ?, ?, ?, TRUE)`,
+          [id, actor.empresa_id, codigo, nombre, precioCentavos]
+        );
 
-        recordAudit(db, {
+        await recordAudit(db, {
           empresaId: actor.empresa_id,
           usuarioId: actor.id,
           rolUsuario: actor.rol,
@@ -71,7 +85,7 @@ const catalogoItemsModule = {
           detalle: { codigo, nombre, precio_centavos: precioCentavos },
         });
 
-        const item = db.prepare('SELECT * FROM catalogo_items WHERE id = ?').get(id);
+        const item = await db.get('SELECT * FROM catalogo_items WHERE id = ?', [id]);
         return { status: 201, data: { item } };
       },
     },

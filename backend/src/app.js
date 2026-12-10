@@ -1,4 +1,4 @@
-const { getDb } = require('./core/database');
+const { getDb, runWithDbContext, PROYECTO } = require('./core/database');
 const { ModuleRegistry } = require('./core/module-registry');
 const { serializeError, NotFoundError, ValidationError } = require('./core/errors');
 const { logger } = require('./core/logger');
@@ -61,7 +61,23 @@ function createModularApp({ db = getDb(), extraModules = [] } = {}) {
     registry.registerModule(mod);
   }
 
-  registry.initializeAll(db);
+  let initPromise = null;
+  async function ensureInitialized() {
+    if (!initPromise) {
+      initPromise = (async () => {
+        if (typeof db.ensureReady === 'function') {
+          await db.ensureReady();
+        }
+        await runWithDbContext({ bypassRls: true, proyecto: PROYECTO }, () =>
+          registry.initializeAll(db)
+        );
+      })().catch((err) => {
+        initPromise = null;
+        throw err;
+      });
+    }
+    return initPromise;
+  }
 
   async function handleRequest(req, res) {
     const requestId = req.headers['x-request-id'] || uuidv7();
@@ -79,14 +95,26 @@ function createModularApp({ db = getDb(), extraModules = [] } = {}) {
     const pathname = urlObj.pathname;
 
     try {
+      await ensureInitialized();
+
       if (req.method === 'GET' && pathname === '/api/v1/health') {
-        const migCount = db.prepare('SELECT COUNT(*) AS total FROM schema_migrations').get().total;
+        const migCount = await runWithDbContext({ bypassRls: true, proyecto: PROYECTO }, async () => {
+          await db.get('SELECT 1 AS ok');
+          try {
+            const row = await db.get('SELECT COUNT(*) AS total FROM schema_migrations');
+            return Number(row?.total || 0);
+          } catch {
+            return 0;
+          }
+        });
         return sendJson(
           res,
           200,
           {
             ok: true,
             status: 'healthy',
+            db_engine: db.isPostgres ? 'postgresql' : 'sqlite',
+            db_host: db.dbHost || (db.isPostgres ? 'postgresql-host' : 'local-sqlite'),
             modules: Array.from(registry.modules.keys()),
             migrations_applied: migCount,
             request_id: requestId,
@@ -103,26 +131,39 @@ function createModularApp({ db = getDb(), extraModules = [] } = {}) {
       const { route, params } = matched;
       let actor = null;
       if (!route.public) {
-        actor = registry.resolveActor(req, db, {
-          allowWithoutCompany: Boolean(route.allowWithoutCompany),
-          permission: route.permission || null,
-        });
+        actor = await runWithDbContext({ bypassRls: true, proyecto: PROYECTO }, () =>
+          registry.resolveActor(req, db, {
+            allowWithoutCompany: Boolean(route.allowWithoutCompany),
+            permission: route.permission || null,
+          })
+        );
       }
 
       const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())
         ? await parseJsonBody(req)
         : {};
 
-      const result = await route.handler({
-        req,
-        res,
-        db,
-        actor,
-        params,
-        query: urlObj.searchParams,
-        body,
-        requestId,
-      });
+      const rlsContext = actor
+        ? {
+            proyecto: PROYECTO,
+            userId: actor.id,
+            userRole: actor.rol,
+            empresaId: actor.empresa_id || null,
+          }
+        : { proyecto: PROYECTO, bypassRls: true };
+
+      const result = await runWithDbContext(rlsContext, () =>
+        route.handler({
+          req,
+          res,
+          db,
+          actor,
+          params,
+          query: urlObj.searchParams,
+          body,
+          requestId,
+        })
+      );
 
       const status = result?.status || 200;
       if (result?.rawBody !== undefined) {
@@ -154,10 +195,11 @@ function createModularApp({ db = getDb(), extraModules = [] } = {}) {
   return {
     db,
     registry,
-    registerModule(mod) {
+    ensureInitialized,
+    async registerModule(mod) {
       registry.registerModule(mod);
       if (typeof mod.init === 'function') {
-        mod.init(db);
+        await runWithDbContext({ bypassRls: true, proyecto: PROYECTO }, () => mod.init(db));
       }
       return this;
     },

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { config } = require('./core/config');
 const { logger } = require('./core/logger');
+const { getDb } = require('./core/database');
 const { createModularApp } = require('./app');
 
 const { productsStockModule } = require('./modules/products-stock/products-stock.module');
@@ -69,8 +70,11 @@ function createRecaditoApp({ db } = {}) {
   });
 }
 
-function startServer(port = config.port) {
-  const app = createRecaditoApp();
+async function startServer(port = config.port) {
+  const db = getDb();
+  const app = createRecaditoApp({ db });
+  await app.ensureInitialized();
+
   const server = http.createServer((req, res) => {
     if (tryServeFrontend(req, res)) return;
     app.handleRequest(req, res);
@@ -78,6 +82,8 @@ function startServer(port = config.port) {
 
   server.listen(port, () => {
     logger.info(`Servidor Modular Recadito escuchando en http://localhost:${port}`, {
+      db_engine: db.isPostgres ? 'postgresql' : 'sqlite',
+      db_host: db.dbHost || (db.isPostgres ? 'postgresql-host' : 'local-sqlite'),
       modules: Array.from(app.registry.modules.keys()),
     });
   });
@@ -86,7 +92,11 @@ function startServer(port = config.port) {
 }
 
 if (require.main === module) {
-  startServer();
+  startServer().catch((err) => {
+    logger.error(`FATAL al iniciar backend Recadito: ${err.message}`);
+    console.error(err);
+    process.exit(1);
+  });
 }
 
 module.exports = { startServer, createRecaditoApp, RECADITO_MODULES };
