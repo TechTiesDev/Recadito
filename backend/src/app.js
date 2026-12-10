@@ -10,7 +10,8 @@ const { auditModule } = require('./modules/audit/audit.module');
 const { storageModule } = require('./modules/storage/storage.module');
 
 function parseJsonBody(req) {
-  return new Promise((resolve, reject) => {
+  if (req.__jsonBodyPromise) return req.__jsonBodyPromise;
+  req.__jsonBodyPromise = new Promise((resolve, reject) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
@@ -28,6 +29,7 @@ function parseJsonBody(req) {
     });
     req.on('error', reject);
   });
+  return req.__jsonBodyPromise;
 }
 
 function sendJson(res, statusCode, payload, requestId) {
@@ -93,6 +95,12 @@ function createModularApp({ db = getDb(), extraModules = [] } = {}) {
 
     const urlObj = new URL(req.url || '/', 'http://localhost');
     const pathname = urlObj.pathname;
+
+    // Registrar listeners de 'data'/'end' de forma síncrona antes de cualquier `await`
+    // (evita perder eventos emitidos inmediatamente en streams simulados o fast requests)
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes((req.method || '').toUpperCase())) {
+      parseJsonBody(req).catch(() => {});
+    }
 
     try {
       await ensureInitialized();
