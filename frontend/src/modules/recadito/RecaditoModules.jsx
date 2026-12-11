@@ -328,23 +328,23 @@ export function ProductosInventarioView() {
         </div>
       )}
 
-      {/* C1: Indicadores de stock compactos en fila horizontal con scroll en móvil */}
-      <div style={{ display: 'flex', gap: '0.6rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
-        <div className="card" style={{ flex: '1 0 110px', padding: '0.6rem 0.85rem' }}>
+      {/* C1 + E1: Indicadores de stock compactos (fila en escritorio, grilla 2x2 sin desborde en móvil) */}
+      <div className="kpi-compact-grid">
+        <div className="card kpi-compact-card">
           <div className="text-xs font-bold text-secondary">TOTAL</div>
-          <strong style={{ fontSize: '1.2rem' }}>{data.resumen?.total_activos ?? 0}</strong>
+          <strong className="kpi-compact-value">{data.resumen?.total_activos ?? 0}</strong>
         </div>
-        <div className="card" style={{ flex: '1 0 110px', padding: '0.6rem 0.85rem' }}>
+        <div className="card kpi-compact-card">
           <div className="text-xs font-bold text-secondary">NORMAL</div>
-          <strong style={{ fontSize: '1.2rem', color: 'var(--success)' }}>{data.resumen?.stock_normal ?? 0}</strong>
+          <strong className="kpi-compact-value" style={{ color: 'var(--success)' }}>{data.resumen?.stock_normal ?? 0}</strong>
         </div>
-        <div className="card" style={{ flex: '1 0 110px', padding: '0.6rem 0.85rem' }}>
+        <div className="card kpi-compact-card">
           <div className="text-xs font-bold text-secondary">BAJO</div>
-          <strong style={{ fontSize: '1.2rem', color: 'var(--accent-dark)' }}>{data.resumen?.stock_bajo ?? 0}</strong>
+          <strong className="kpi-compact-value" style={{ color: 'var(--accent-dark)' }}>{data.resumen?.stock_bajo ?? 0}</strong>
         </div>
-        <div className="card" style={{ flex: '1 0 110px', padding: '0.6rem 0.85rem' }}>
+        <div className="card kpi-compact-card">
           <div className="text-xs font-bold text-secondary">AGOTADOS</div>
-          <strong style={{ fontSize: '1.2rem', color: 'var(--error)' }}>{data.resumen?.agotados ?? 0}</strong>
+          <strong className="kpi-compact-value" style={{ color: 'var(--error)' }}>{data.resumen?.agotados ?? 0}</strong>
         </div>
       </div>
 

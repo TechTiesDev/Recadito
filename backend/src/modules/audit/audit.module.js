@@ -63,15 +63,39 @@ async function listAuditLogs(db, { empresaId, modulo = null, accion = null, limi
   }
   params.push(Math.min(Number(limit) || 100, 500));
 
-  return db.all(
-    `SELECT a.*, u.nombre AS usuario_nombre, u.username AS usuario_username
+  const rows = await db.all(
+    `SELECT
+       a.*,
+       COALESCE(u.nombre, a.rol_usuario, 'Sistema') AS usuario_nombre,
+       COALESCE(u.username, 'sistema') AS usuario_username
      FROM audit_logs a
-     JOIN usuarios u ON u.id = a.usuario_id
+     LEFT JOIN usuarios u ON u.id = a.usuario_id
      WHERE ${clauses.join(' AND ')}
      ORDER BY a.creado_en DESC
      LIMIT ?`,
     params
   );
+
+  return rows.map((row) => {
+    let detalleObj = {};
+    let detalleStr = '{}';
+    if (typeof row.detalle_json === 'string') {
+      detalleStr = row.detalle_json || '{}';
+      try {
+        detalleObj = JSON.parse(detalleStr);
+      } catch {
+        detalleObj = {};
+      }
+    } else if (row.detalle_json && typeof row.detalle_json === 'object') {
+      detalleObj = row.detalle_json;
+      detalleStr = JSON.stringify(row.detalle_json);
+    }
+    return {
+      ...row,
+      detalle: detalleObj,
+      detalle_json: detalleStr,
+    };
+  });
 }
 
 const auditModule = {

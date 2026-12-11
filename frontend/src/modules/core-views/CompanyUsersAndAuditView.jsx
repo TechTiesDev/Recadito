@@ -1,49 +1,93 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../../core/api';
+
+function formatAuditDetail(rawDetail) {
+  if (rawDetail === null || rawDetail === undefined || rawDetail === '') {
+    return '{}';
+  }
+  if (typeof rawDetail === 'string') {
+    return rawDetail;
+  }
+  try {
+    return JSON.stringify(rawDetail);
+  } catch {
+    return String(rawDetail);
+  }
+}
+
+function formatAuditDate(rawDate) {
+  if (!rawDate) return 'Fecha no disponible';
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) {
+    return String(rawDate);
+  }
+  return parsed.toLocaleString('es-AR');
+}
 
 export function CompanyUsersAndAuditView({ section = 'personal' }) {
   const [users, setUsers] = useState([]);
   const [clientesConCompras, setClientesConCompras] = useState(0);
   const [audits, setAudits] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [form, setForm] = useState({ nombre: '', username: '', password: '', rol: 'OPERADOR' });
   const [msg, setMsg] = useState(null);
+  const reqIdRef = useRef(0);
 
-  async function loadData() {
+  const loadData = useCallback(async () => {
+    const currentReq = ++reqIdRef.current;
+    setLoading(true);
+    setError(null);
+    setMsg(null);
+
     try {
       if (section === 'personal') {
         const [usersRes, staffRes] = await Promise.all([
           apiRequest('/auth/usuarios'),
           apiRequest('/operaciones/staff').catch(() => ({ clientes_con_compras: 0 })),
         ]);
-        setUsers(usersRes.items || []);
-        setClientesConCompras(Number(staffRes.clientes_con_compras || 0));
+        if (currentReq !== reqIdRef.current) return;
+        setUsers(Array.isArray(usersRes?.items) ? usersRes.items : []);
+        setClientesConCompras(Number(staffRes?.clientes_con_compras || 0));
       } else {
         const res = await apiRequest('/auditoria');
-        setAudits(res.items || []);
+        if (currentReq !== reqIdRef.current) return;
+        setAudits(Array.isArray(res?.items) ? res.items : []);
       }
     } catch (err) {
-      setMsg(err.message);
+      if (currentReq !== reqIdRef.current) return;
+      setError(err?.message || 'No se pudieron cargar los datos. Verificá tu conexión.');
+    } finally {
+      if (currentReq === reqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }
+  }, [section]);
 
   useEffect(() => {
     loadData();
-  }, [section]);
+  }, [loadData]);
 
   async function handleCreateUser(e) {
     e.preventDefault();
+    setMsg(null);
     try {
       await apiRequest('/auth/usuarios', { method: 'POST', body: form });
       setForm({ nombre: '', username: '', password: '', rol: 'OPERADOR' });
       loadData();
     } catch (err) {
-      setMsg(err.message);
+      setMsg(err?.message || 'Error al crear el usuario.');
     }
   }
 
   return (
     <div className="view-section active stack-md">
-      {msg && <div className="card">{msg}</div>}
+      {msg && (
+        <div className="card" role="alert" style={{ borderColor: 'var(--error)', color: 'var(--error)' }}>
+          {msg}
+        </div>
+      )}
+
       {section === 'personal' ? (
         <div className="stack-md">
           <div className="flex-between">
@@ -56,6 +100,7 @@ export function CompanyUsersAndAuditView({ section = 'personal' }) {
               <span className="badge badge-success">Compras confirmadas</span>
             </div>
           </div>
+
           <form onSubmit={handleCreateUser} className="card grid-cards">
             <input
               className="input-field"
@@ -94,38 +139,96 @@ export function CompanyUsersAndAuditView({ section = 'personal' }) {
             </button>
           </form>
 
-          <div className="grid-cards">
-            {users.map((u) => (
-              <div key={u.id} className="card flex-between">
-                <div>
-                  <strong>{u.nombre}</strong>
-                  <div style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)' }}>
-                    @{u.username}
+          {loading ? (
+            <div className="card" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div className="spinner" aria-hidden="true" />
+              <span className="text-secondary">Cargando personal...</span>
+            </div>
+          ) : error ? (
+            <div className="card flex-between" role="alert" style={{ borderColor: 'var(--error)' }}>
+              <span style={{ color: 'var(--error)' }}>⚠️ {error}</span>
+              <button type="button" className="btn btn-outline btn-sm" onClick={loadData}>
+                🔄 Reintentar
+              </button>
+            </div>
+          ) : users.length === 0 ? (
+            <div className="card text-secondary">No hay personal registrado en esta empresa.</div>
+          ) : (
+            <div className="grid-cards">
+              {users.map((u, idx) => (
+                <div key={u?.id || idx} className="card flex-between">
+                  <div>
+                    <strong>{u?.nombre || 'Sin nombre'}</strong>
+                    <div style={{ fontSize: '0.84rem', color: 'var(--color-text-muted)' }}>
+                      @{u?.username || '-'}
+                    </div>
                   </div>
+                  <span className="badge">{u?.rol || 'OPERADOR'}</span>
                 </div>
-                <span className="badge">{u.rol}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="stack-md">
-          <h2>Historial de Auditoría Inmutable ({audits.length})</h2>
-          <div className="stack-md">
-            {audits.map((a) => (
-              <div key={a.id} className="card flex-between">
-                <div>
-                  <strong>
-                    [{a.modulo}] {a.accion}
-                  </strong>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
-                    Por: {a.usuario_nombre} ({a.rol_usuario}) — {a.creado_en}
-                  </div>
-                </div>
-                <code style={{ fontSize: '0.78rem' }}>{a.detalle_json}</code>
-              </div>
-            ))}
+          <div className="flex-between">
+            <h2>Historial de Auditoría Inmutable ({audits.length})</h2>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={loadData}
+              disabled={loading}
+            >
+              🔄 Actualizar
+            </button>
           </div>
+
+          {loading ? (
+            <div className="card" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+              <div className="spinner" aria-hidden="true" />
+              <span className="text-secondary">Cargando registros de auditoría...</span>
+            </div>
+          ) : error ? (
+            <div className="card flex-between" role="alert" style={{ borderColor: 'var(--error)' }}>
+              <div>
+                <strong style={{ color: 'var(--error)' }}>⚠️ Error al cargar la auditoría</strong>
+                <div className="text-sm text-secondary">{error}</div>
+              </div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={loadData}>
+                🔄 Reintentar
+              </button>
+            </div>
+          ) : audits.length === 0 ? (
+            <div className="card text-secondary">
+              No hay eventos registrados en el historial de auditoría todavía.
+            </div>
+          ) : (
+            <div className="stack-md">
+              {audits.map((a, idx) => (
+                <div key={a?.id || idx} className="card flex-between">
+                  <div style={{ minWidth: 0 }}>
+                    <strong>
+                      [{a?.modulo || 'CORE'}] {a?.accion || 'EVENTO'}
+                    </strong>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--color-text-muted)' }}>
+                      Por: {a?.usuario_nombre || 'Sistema'} ({a?.rol_usuario || '-'}) —{' '}
+                      {formatAuditDate(a?.creado_en)}
+                    </div>
+                  </div>
+                  <code
+                    style={{
+                      fontSize: '0.78rem',
+                      maxWidth: '100%',
+                      wordBreak: 'break-word',
+                      whiteSpace: 'pre-wrap',
+                    }}
+                  >
+                    {formatAuditDetail(a?.detalle_json ?? a?.detalle)}
+                  </code>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>

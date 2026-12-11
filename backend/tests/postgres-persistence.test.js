@@ -199,4 +199,39 @@ test('Persistencia PostgreSQL (Supabase), Fail-Fast en Render, Sanitización URL
       )
     );
   });
+
+  await t.test('5. E2 Regresión PostgreSQL JSONB: listAuditLogs normaliza detalle_json objeto a string y usa LEFT JOIN', async () => {
+    const { listAuditLogs } = require('../src/modules/audit/audit.module');
+    let capturedSql = '';
+    const mockPgDb = {
+      isPostgres: true,
+      async all(sql) {
+        capturedSql = sql;
+        return [
+          {
+            id: '01900000-0000-7000-8000-000000000500',
+            proyecto: 'recadito',
+            empresa_id: '01900000-0000-7000-8000-000000000099',
+            usuario_id: '01900000-0000-7000-8000-000000000001',
+            rol_usuario: 'SOPORTE',
+            modulo: 'TENANCY',
+            accion: 'SOPORTE_INGRESO_EMPRESA',
+            detalle_json: { ip_origen: '127.0.0.1' }, // Objeto JSONB devuelto por `pg`
+            usuario_nombre: 'SOPORTE',
+            usuario_username: 'sistema',
+            creado_en: '2026-12-11T13:00:00.000Z',
+          },
+        ];
+      },
+    };
+
+    const rows = await listAuditLogs(mockPgDb, {
+      empresaId: '01900000-0000-7000-8000-000000000099',
+    });
+    assert.ok(capturedSql.includes('LEFT JOIN usuarios u'));
+    assert.equal(rows.length, 1);
+    assert.equal(typeof rows[0].detalle_json, 'string');
+    assert.equal(rows[0].detalle_json, '{"ip_origen":"127.0.0.1"}');
+    assert.deepEqual(rows[0].detalle, { ip_origen: '127.0.0.1' });
+  });
 });

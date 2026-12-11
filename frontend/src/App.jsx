@@ -7,6 +7,7 @@ import { SoporteConsoleView } from './modules/soporte/SoporteConsoleView';
 import { CompanyUsersAndAuditView } from './modules/core-views/CompanyUsersAndAuditView';
 import { DeliveryRouteView } from './modules/recadito/RecaditoModules';
 import { InstallPWAButton } from './components/InstallPWAButton';
+import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 
 export function App() {
   const [auth, setAuth] = useState(authStore.getState());
@@ -285,22 +286,24 @@ export function App() {
             ☰ Menú
           </button>
         </div>
-        {isSoporteOutside ? (
-          <SoporteConsoleView activeSection={activeTab} />
-        ) : (
-          <>
-            {currentTab === 'personal' && <CompanyUsersAndAuditView section="personal" />}
-            {currentTab === 'auditoria' && <CompanyUsersAndAuditView section="auditoria" />}
-            {projectModules.map((mod) =>
-              currentTab === mod.id ? (
-                <mod.component
-                  key={mod.id}
-                  onNavigateToCatalog={() => setActiveTab('tienda-cliente')}
-                />
-              ) : null
-            )}
-          </>
-        )}
+        <ViewErrorBoundary resetKey={`${auth.isInCompany}-${currentTab}`}>
+          {isSoporteOutside ? (
+            <SoporteConsoleView activeSection={activeTab} />
+          ) : (
+            <>
+              {currentTab === 'personal' && <CompanyUsersAndAuditView section="personal" />}
+              {currentTab === 'auditoria' && <CompanyUsersAndAuditView section="auditoria" />}
+              {projectModules.map((mod) =>
+                currentTab === mod.id ? (
+                  <mod.component
+                    key={mod.id}
+                    onNavigateToCatalog={() => setActiveTab('tienda-cliente')}
+                  />
+                ) : null
+              )}
+            </>
+          )}
+        </ViewErrorBoundary>
       </main>
     </div>
   );

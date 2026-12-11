@@ -353,6 +353,10 @@ function ensureSqliteProyectoColumns(sqlite) {
     { name: 'respaldos_sistema', def: "TEXT NOT NULL DEFAULT 'recadito'" },
   ];
   for (const t of tables) {
+    const exists = sqlite
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(t.name);
+    if (!exists) continue;
     const hasCol = sqlite
       .prepare(`SELECT 1 FROM pragma_table_info('${t.name}') WHERE name = 'proyecto'`)
       .get();
@@ -363,9 +367,9 @@ function ensureSqliteProyectoColumns(sqlite) {
 }
 
 function applyMigrations(sqlite) {
+  ensureSqliteProyectoColumns(sqlite);
   const schemaSql = fs.readFileSync(SCHEMA_SQLITE_PATH, 'utf8');
   sqlite.exec(schemaSql);
-  ensureSqliteProyectoColumns(sqlite);
 
   if (!fs.existsSync(MIGRATIONS_DIR)) return;
   const files = fs
