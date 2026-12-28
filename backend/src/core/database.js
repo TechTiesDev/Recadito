@@ -177,7 +177,7 @@ function createPostgresAdapter(connectionString, customPool = null) {
   configurePgTypesOnce(pg);
 
   const cleanUrl = cleanPgConnectionString(connectionString || '');
-  const useSsl = cleanUrl && String(process.env.PGSSLMODE || '').toLowerCase() !== 'disable' && !/sslmode=disable/i.test(connectionString || '') && !isLocalPostgresUrl(cleanUrl); const useSsl = cleanUrl &&  && !isLocalPostgresUrl(cleanUrl);
+  const useSsl = cleanUrl && String(process.env.PGSSLMODE || '').toLowerCase() !== 'disable' && !/sslmode=disable/i.test(connectionString || '') && !isLocalPostgresUrl(cleanUrl);
   const dbHost = extractMaskedDbHost(cleanUrl);
 
   const pool =
